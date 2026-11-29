@@ -6884,10 +6884,19 @@ function RigaLezione({ lezione, client, onFattaCambiata, onSalvato }) {
   const [nota, setNota] = useState(lezione.nota || "");
   const [luogo, setLuogo] = useState(client.sede_abituale || LUOGHI[0]);
   const [luogoOrig, setLuogoOrig] = useState(client.sede_abituale || LUOGHI[0]);
+  const [sala, setSala] = useState(false); // sala Bulb già prenotata (solo lato coach)
   useEffect(() => {
-    if (!lezione.calendar_event_id) return;
-    supabase.from("calendar_events").select("luogo").eq("id", lezione.calendar_event_id).maybeSingle().then(({ data: ev }) => { if (ev?.luogo) { setLuogo(ev.luogo); setLuogoOrig(ev.luogo); } });
+    if (!lezione.calendar_event_id) { setSala(false); return; }
+    supabase.from("calendar_events").select("luogo, sala_prenotata").eq("id", lezione.calendar_event_id).maybeSingle().then(({ data: ev }) => { if (ev?.luogo) { setLuogo(ev.luogo); setLuogoOrig(ev.luogo); } setSala(!!ev?.sala_prenotata); });
   }, [lezione.calendar_event_id]);
+  const cambiaSala = async () => {
+    const nuovo = !sala; setSala(nuovo);
+    const { data: ev } = await supabase.from("calendar_events").select("gruppo_id, data, ora").eq("id", lezione.calendar_event_id).maybeSingle();
+    let q = supabase.from("calendar_events").update({ sala_prenotata: nuovo });
+    q = ev?.gruppo_id ? q.eq("gruppo_id", ev.gruppo_id).eq("data", ev.data).eq("ora", ev.ora) : q.eq("id", lezione.calendar_event_id);
+    const { error } = await q;
+    if (error) setSala(!nuovo);
+  };
   const [salvando, setSalvando] = useState(false);
   const [salvato, setSalvato] = useState(false);
   const modificato = data !== (lezione.data || "") || ora !== (lezione.ora || "").slice(0, 5) || nota !== (lezione.nota || "") || luogo !== luogoOrig;
@@ -6907,7 +6916,9 @@ function RigaLezione({ lezione, client, onFattaCambiata, onSalvato }) {
     if (dataV) {
       if (calendarEventId) {
         const { data: evOld } = await supabase.from("calendar_events").select("data, ora").eq("id", calendarEventId).maybeSingle();
-        await supabase.from("calendar_events").update({ data: dataV, ora: oraV || null, luogo: luogo || null, ...(client.gruppo_id ? { gruppo_id: client.gruppo_id } : {}) }).eq("id", calendarEventId);
+        const spostata = !evOld || evOld.data !== dataV || (evOld.ora || "").slice(0, 5) !== (oraV || "");
+        await supabase.from("calendar_events").update({ data: dataV, ora: oraV || null, luogo: luogo || null, ...(spostata ? { sala_prenotata: false } : {}), ...(client.gruppo_id ? { gruppo_id: client.gruppo_id } : {}) }).eq("id", calendarEventId);
+        if (spostata) setSala(false);
         await rispecchiaLezioneGruppo(client, { azione: "aggiorna", evOld, dataV, oraV, luogo });
       } else {
         const { data: nuovoEvento } = await supabase.from("calendar_events").insert({
@@ -6946,6 +6957,12 @@ function RigaLezione({ lezione, client, onFattaCambiata, onSalvato }) {
         <OraCoach value={ora} onChange={(e) => { const v = e.target.value; setOra(v); setSalvato(false); if (!v && data) salva({ data, ora: "" }); }} className="border border-slate-200 rounded-lg px-2 py-2 text-sm w-24 flex-shrink-0" vuoto />
       </div>
       <SelezionaLuogo value={luogo} onChange={(v) => { setLuogo(v); setSalvato(false); }} className="w-full border border-slate-200 rounded-lg px-3 py-2 text-xs" />
+      {lezione.calendar_event_id && (
+        <button onClick={cambiaSala} className="flex items-center gap-2 text-xs text-slate-600">
+          <span className={`w-5 h-5 rounded-md flex items-center justify-center flex-shrink-0 ${sala ? "bg-sky-500" : "border-2 border-slate-300"}`}>{sala && <CheckCircle2 size={14} className="text-white" />}</span>
+          {sala ? "Sala prenotata ✓" : "Sala da prenotare"}
+        </button>
+      )}
       <input value={nota} onChange={(e) => { setNota(e.target.value); setSalvato(false); }} placeholder="Nota sulla lezione"
         className="w-full border border-slate-200 rounded-lg px-3 py-2 text-xs" />
       <div className="flex items-center gap-2">
