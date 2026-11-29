@@ -9431,7 +9431,7 @@ function EditEventoForm({ evento, onSalvato, onAnnulla }) {
     setSalvando(true);
     const payload = isPersonale
       ? { data: f.data, ora: f.ora || null, titolo: f.titolo.trim() || evento.titolo, nota: f.nota || null }
-      : { data: f.data, ora: f.ora || null, luogo: f.luogo || null, stato: f.stato };
+      : { data: f.data, ora: f.ora || null, luogo: f.luogo || null, stato: f.stato, ...(f.data !== evento.data || (f.ora || "") !== (evento.ora ? evento.ora.slice(0, 5) : "") ? { sala_prenotata: false } : {}) };
     await supabase.from("calendar_events").update(payload).in("id", tutti.map((x) => x.id));
     if (!isPersonale) for (const x of tutti) await sincronizzaLezionePacchetto(x.id);
     if (evento.tipo === "lezione" && f.stato === "confermato" && (f.data !== evento.data || (f.ora || "") !== (evento.ora ? evento.ora.slice(0, 5) : "") || (f.luogo || "") !== (evento.luogo || ""))) {
@@ -9552,6 +9552,88 @@ function InRitardoCalendario({ clients, onSelect }) {
         </>
       )}
     </Card>
+  );
+}
+
+/* Sezione "Lezioni" del coach: tutte le lezioni programmate in un posto solo, con sala prenotata, modifica, eliminazione e aggiunta */
+function LezioniProgrammate({ clients, onSelect }) {
+  const [eventi, setEventi] = useState(null);
+  const [gruppi, setGruppi] = useState({});
+  const [soloSala, setSoloSala] = useState(false);
+  const [passate, setPassate] = useState(false);
+  const [modifica, setModifica] = useState(null);
+  const [nuova, setNuova] = useState(false);
+  const carica = async () => {
+    const oggi = formatDataLocale(new Date());
+    try {
+      let q = supabase.from("calendar_events").select("*").eq("tipo", "lezione").eq("stato", "confermato");
+      q = passate ? q.lt("data", oggi).order("data", { ascending: false }).limit(60) : q.gte("data", oggi).order("data").order("ora");
+      const { data } = await q;
+      setEventi(data || []);
+      const { data: g } = await supabase.from("gruppi_bulb").select("id, nome");
+      const m = {}; (g || []).forEach((x) => { m[x.id] = x.nome; }); setGruppi(m);
+    } catch (e) { setEventi([]); }
+  };
+  useEffect(() => { setEventi(null); carica(); }, [passate]);
+  const nomeDi = (id) => { const c = (clients || []).find((x) => x.id === id); return c ? `${c.nome} ${c.cognome || ""}`.trim() : "Cliente"; };
+  const righe = [];
+  const idx = {};
+  (eventi || []).forEach((e) => {
+    if (e.gruppo_id) {
+      const k = `${e.gruppo_id}|${e.data}|${e.ora}`;
+      if (idx[k]) { idx[k].tutti.push(e); return; }
+      idx[k] = { ...e, tutti: [e], etichetta: `Gruppo · ${gruppi[e.gruppo_id] || "Bulb"}` }; righe.push(idx[k]);
+    } else righe.push({ ...e, tutti: [e], etichetta: nomeDi(e.client_id) });
+  });
+  const mostrate = righe.filter((r) => !soloSala || !r.tutti.every((x) => x.sala_prenotata));
+  const giorni = [...new Set(mostrate.map((r) => r.data))];
+  const daPrenotare = righe.filter((r) => !r.tutti.every((x) => x.sala_prenotata)).length;
+  const cambiaSala = async (r) => {
+    const nuovo = !r.tutti.every((x) => x.sala_prenotata);
+    setEventi((ev) => ev.map((x) => (r.tutti.some((t) => t.id === x.id) ? { ...x, sala_prenotata: nuovo } : x)));
+    const { error } = await supabase.from("calendar_events").update({ sala_prenotata: nuovo }).in("id", r.tutti.map((x) => x.id));
+    if (error) carica();
+  };
+  const etGiorno = (d) => new Date(`${d}T12:00:00`).toLocaleDateString("it-IT", { weekday: "long", day: "numeric", month: "long" });
+  if (nuova) return <NuovoEventoForm clients={clients} onSalvato={() => { setNuova(false); carica(); }} onAnnulla={() => setNuova(false)} />;
+  return (
+    <div className="space-y-3">
+      <button onClick={() => setNuova(true)} className="w-full py-2.5 rounded-xl text-sm font-semibold text-white" style={{ background: "#27466D" }}>+ Aggiungi lezione</button>
+      <div className="flex gap-1.5 flex-wrap">
+        {[[false, false, "Programmate"], [false, true, `Sala da prenotare${daPrenotare && !passate ? ` (${daPrenotare})` : ""}`], [true, false, "Passate"]].map(([p, s, l]) => {
+          const attivo = passate === p && (p ? true : soloSala === s);
+          return <button key={l} onClick={() => { setPassate(p); setSoloSala(s); }} className={`px-3 py-1.5 rounded-lg text-xs font-medium ${attivo ? "bg-slate-800 text-white" : "bg-white border border-slate-200 text-slate-600"}`}>{l}</button>;
+        })}
+      </div>
+      {eventi === null && <Spinner />}
+      {eventi !== null && mostrate.length === 0 && <Card className="p-4 text-center text-slate-400 text-sm">{soloSala ? "Tutte le sale sono prenotate ✨" : passate ? "Nessuna lezione passata." : "Nessuna lezione programmata."}</Card>}
+      {giorni.map((g) => (
+        <div key={g} className="space-y-2">
+          <p className="text-xs uppercase tracking-wide text-slate-500 font-medium px-1 capitalize">{etGiorno(g)}</p>
+          {mostrate.filter((r) => r.data === g).map((r) => {
+            const sala = r.tutti.every((x) => x.sala_prenotata);
+            const k = r.tutti.map((x) => x.id).join(",");
+            if (modifica === k) return <EditEventoForm key={k} evento={r} onSalvato={() => { setModifica(null); carica(); }} onAnnulla={() => setModifica(null)} />;
+            return (
+              <Card key={k} className="p-3 space-y-2">
+                <div className="flex items-start gap-3">
+                  <p className="text-sm font-semibold w-12 flex-shrink-0" style={{ color: "#27466D" }}>{r.ora ? r.ora.slice(0, 5) : "—"}</p>
+                  <button onClick={() => !r.gruppo_id && onSelect && onSelect(r.client_id)} className="flex-1 min-w-0 text-left">
+                    <p className="font-medium text-slate-700 text-sm" style={{ overflowWrap: "anywhere" }}>{r.etichetta}</p>
+                    <p className="text-slate-500 text-xs">{r.luogo || "Sede non indicata"}{r.nota ? ` · ${r.nota}` : ""}</p>
+                  </button>
+                  <button onClick={() => setModifica(k)} className="text-xs text-sky-600 font-medium flex-shrink-0">Modifica</button>
+                </div>
+                <button onClick={() => cambiaSala(r)} className="flex items-center gap-2 text-xs text-slate-600">
+                  <span className={`w-5 h-5 rounded-md flex items-center justify-center flex-shrink-0 ${sala ? "bg-sky-500" : "border-2 border-slate-300"}`}>{sala && <CheckCircle2 size={14} className="text-white" />}</span>
+                  {sala ? "Sala prenotata ✓" : "Sala da prenotare"}
+                </button>
+              </Card>
+            );
+          })}
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -16051,7 +16133,7 @@ function AdminList({ clients, onSelect, onChanged, vista, setVista, backupInCors
 
       {(() => {
         const voci = [
-          { k: "oggi", l: "Oggi" }, { k: "lista", l: "Lista" }, { k: "calendario", l: "Calendario" },
+          { k: "oggi", l: "Oggi" }, { k: "lista", l: "Lista" }, { k: "calendario", l: "Calendario" }, { k: "lezioni", l: "Lezioni" },
           { k: "notifiche", l: "Notifiche", b: nonLetteCoach + nuoveDaCompletare.length + promemoriaDomani.length },
           { k: "guadagni", l: "Guadagni" }, { k: "candidature", l: "Lista d'attesa", b: candidatureNuove },
           { k: "chat", l: "Appunti", b: chatNonLette }, { k: "statistiche", l: "Statistiche" },
@@ -16088,6 +16170,7 @@ function AdminList({ clients, onSelect, onChanged, vista, setVista, backupInCors
       {vista === "esercizi" && <LibreriaEserciziCoach />}
       {vista === "sfide" && <SfideCoach clients={clientiAttivi} onCambiato={caricaNonLetteCoach} />}
       {vista === "oggi" && <OggiCoach clients={clientiAttivi} onSelect={onSelect} vai={setVista} />}
+      {vista === "lezioni" && <LezioniProgrammate clients={clientiAttivi} onSelect={onSelect} />}
       {vista === "calendario" && <CalendarioAgenda clients={clientiAttivi} onSelect={onSelect} />}
       {vista === "notifiche" && <CentroNotificheCoach clients={clientiAttivi} promemoriaDomani={promemoriaDomani} nuoveDaCompletare={nuoveDaCompletare} onSelect={onSelect} onChanged={onChanged} onAggiorna={caricaNonLetteCoach} />}
       {vista === "statistiche" && <StatisticheCoach clients={clientiPaganti} />}
