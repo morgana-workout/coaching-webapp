@@ -2900,6 +2900,34 @@ function pianoDelGiorno(ord, g) {
   for (const p of ord) { const i = p.data_inizio || p.data_aggiornamento; if (i <= g && (!p.data_fine || p.data_fine >= g)) r = p; }
   return r;
 }
+/* Controlli sui cicli alimentari di una cliente: segnala solo ciò che serve a Morgana (nessun ciclo oggi, kcal che non tornano coi macro, buchi o sovrapposizioni recenti). */
+function avvisiNutrizione(piani, oggi) {
+  const out = [];
+  const ord = pianiOrdinati(piani);
+  if (!ord.length) return out;
+  const fd = (d) => String(d).split("-").reverse().slice(0, 2).join("/");
+  const att = pianoDelGiorno(ord, oggi);
+  if (!att) {
+    const ultimo = ord[ord.length - 1];
+    out.push(ultimo.data_fine && ultimo.data_fine < oggi ? `Nessun ciclo alimentare attivo: l'ultimo è finito il ${fd(ultimo.data_fine)}` : "Nessun ciclo alimentare copre la data di oggi");
+  } else {
+    const k = Number(att.kcal), p = Number(att.proteine_g), c = Number(att.carboidrati_g), g = Number(att.grassi_g);
+    if (k > 0 && p > 0 && c > 0 && g > 0) {
+      const calc = 4 * p + 4 * c + 9 * g;
+      if (Math.abs(calc - k) / k > 0.08) out.push(`Ciclo attuale: ${Math.round(k)} kcal dichiarate, ma i macro ne danno ${Math.round(calc)}`);
+    }
+  }
+  const recenti = ord.filter((x) => !x.data_fine || x.data_fine >= addGiorni(oggi, -60));
+  for (let i = 0; i < recenti.length - 1; i++) {
+    const a = recenti[i], b = recenti[i + 1];
+    const iniB = b.data_inizio || b.data_aggiornamento;
+    if (!a.data_fine) continue;
+    const atteso = addGiorni(a.data_fine, 1);
+    if (iniB > atteso) out.push(`Buco tra due cicli: dal ${fd(atteso)} al ${fd(addGiorni(iniB, -1))} nessun piano`);
+    else if (iniB < atteso && iniB > (a.data_inizio || a.data_aggiornamento)) out.push(`Due cicli si sovrappongono dal ${fd(iniB)} al ${fd(a.data_fine)}`);
+  }
+  return out;
+}
 function giorniDelPeriodo(da, a) {
   const out = []; const d = new Date(da + "T12:00:00"); const f = new Date(a + "T12:00:00");
   for (let n = 0; d <= f && n < 800; n++) { out.push(formatDataLocale(d)); d.setDate(d.getDate() + 1); }
@@ -5991,13 +6019,18 @@ function ImportaNutrizioneCSV({ clientId, onFatto }) {
         cicli.forEach((c, i) => { c.end = c.fin || (cicli[i + 1] ? addGiorni(cicli[i + 1].start, -1) : null); });
         const nuovi = cicli.map((c) => ({ client_id: clientId, data_aggiornamento: c.start, data_inizio: c.start, data_fine: c.end, kcal: Math.round(c.tot.kcal), proteine_g: c.tot.proteine_g, carboidrati_g: c.tot.carboidrati_g, grassi_g: c.tot.grassi_g, note: c.nota, pasti: c.pasti.length ? c.pasti : null }));
         const fd = (d) => d.split("-").reverse().slice(0, 2).join("/");
-        if (!await confermaApp(`Aggiungo ${nuovi.length} cicli alimentari, dal ${fd(cicli[0].start)} al ${fd(cicli[cicli.length - 1].start)}? Lo storico già salvato resta com'è.`)) { setLavoro(false); return; }
         // lo storico resta sempre come traccia: i cicli già salvati non si toccano, si aggiungono solo quelli nuovi
         const { data: esistenti } = await supabase.from("nutrition_plans").select("data_inizio, data_fine, kcal").eq("client_id", clientId);
         const chiaveC = (x) => `${x.data_inizio}|${x.data_fine || ""}|${Math.round(Number(x.kcal))}`;
         const giaChiavi = new Set((esistenti || []).map(chiaveC));
         const daInserire = nuovi.filter((x) => !giaChiavi.has(chiaveC(x)));
         if (daInserire.length === 0) { setMsg("Questi cicli sono già nello storico: non ho aggiunto nulla."); setLavoro(false); return; }
+        const fdi = (d) => d.split("-").reverse().join("/");
+        const elenco = daInserire.map((x) => `• ${fdi(x.data_inizio)}${x.data_fine ? " → " + fdi(x.data_fine) : " → in corso"}: ${x.kcal} kcal (P ${x.proteine_g ?? "—"} · C ${x.carboidrati_g ?? "—"} · G ${x.grassi_g ?? "—"})`).join("\n");
+        const incoerenti = daInserire.filter((x) => x.proteine_g > 0 && x.carboidrati_g > 0 && x.grassi_g > 0 && Math.abs(4 * x.proteine_g + 4 * x.carboidrati_g + 9 * x.grassi_g - x.kcal) / x.kcal > 0.08);
+        const avviso = incoerenti.length ? `\n\n⚠ In ${incoerenti.length} cicli le kcal non tornano coi macro (differenza oltre l'8%): controllali dopo l'importazione.` : "";
+        const gia = nuovi.length - daInserire.length;
+        if (!await confermaApp(`Aggiungo ${daInserire.length} cicli nuovi${gia ? ` (${gia} sono già nello storico e non li tocco)` : ""}. Lo storico che c'è resta com'è:\n${elenco}${avviso}`)) { setLavoro(false); return; }
         const { error } = await supabase.from("nutrition_plans").insert(daInserire);
         setMsg(error ? "Errore nell’importazione: " + error.message : `Importati ${daInserire.length} cicli alimentari ✓${daInserire.length < nuovi.length ? ` (${nuovi.length - daInserire.length} erano già nello storico)` : ""} Lo storico precedente è rimasto com'era.`);
         if (!error) onFatto?.();
@@ -8875,6 +8908,24 @@ function AdminClientDetail({ clientId, onBack, onChanged }) {
       )}
       <ConsensiCoach clientId={client.id} />
       <AnteprimaCliente client={client} />
+      {(() => {
+        const o = formatDataLocale(new Date());
+        const fdm = (d) => (d ? d.split("-").reverse().slice(0, 2).join("/") : "—");
+        const attuale = pianoDelGiorno(pianiOrdinati(nutrizioneStorico), o);
+        const avvisi = client.nutrizione_attiva !== false && nutrizioneStorico.length ? avvisiNutrizione(nutrizioneStorico, o) : [];
+        const chip = "text-[11px] rounded-full border border-sky-200 bg-sky-50 text-sky-800 px-2.5 py-1 whitespace-nowrap";
+        return (
+          <div className="space-y-1.5">
+            <div className="flex gap-1.5 overflow-x-auto -mx-6 px-6 pb-0.5">
+              {isOnline && <button onClick={() => setTab("check")} className={chip}>Check: ultimo {fdm(client.ultimo_check)} · prossimo {fdm(client.prossimo_check)}</button>}
+              <button onClick={() => setTab("dati")} className={chip}>Pacchetto fino al {fdm(client.data_scadenza)}</button>
+              {client.nutrizione_attiva !== false && <button onClick={() => setTab("nutrizione")} className={chip}>{attuale ? `Alimentazione: ${Math.round(Number(attuale.kcal))} kcal` : "Alimentazione: nessun ciclo oggi"}</button>}
+              <button onClick={() => setTab("progressi")} className={chip}>Progressi</button>
+            </div>
+            {avvisi.map((t) => <p key={t} className="text-[11px] text-slate-700 bg-slate-100 rounded-lg px-2.5 py-1.5">⚠ {t}</p>)}
+          </div>
+        );
+      })()}
       <div className="flex gap-2 overflow-x-auto pb-1 -mx-6 px-6">
         {tabs.map((t) => (
           <button key={t.key} onClick={() => setTab(t.key)} className={`px-3 py-1.5 rounded-full text-sm whitespace-nowrap flex-shrink-0 ${tab === t.key ? "bg-slate-800 text-white" : "bg-slate-100 text-slate-600"}`}>{t.label}</button>
@@ -10097,7 +10148,7 @@ function DaCompletareClienti({ clients, onSelect }) {
       try {
         const giorni = await leggiTutto(() => supabase.from("training_days").select("id, client_id, scheda_archiviata").order("id"));
         const es = await leggiTutto(() => supabase.from("training_exercises").select("client_id, training_day_id, nome").order("id"));
-        const piani = await leggiTutto(() => supabase.from("nutrition_plans").select("client_id").order("id"));
+        const piani = await leggiTutto(() => supabase.from("nutrition_plans").select("client_id, data_inizio, data_aggiornamento, data_fine, kcal, proteine_g, carboidrati_g, grassi_g, created_at").order("id"));
         const { data: lib } = await supabase.from("esercizi_video").select("parole_chiave, video_url, senza_video");
         const pag = await leggiTutto(() => supabase.from("payments").select("client_id, stato").eq("stato", "da_saldare").order("id"));
         if (vivo) setD({ giorni, es, piani, lib: lib || [], pag });
@@ -10124,6 +10175,7 @@ function DaCompletareClienti({ clients, onSelect }) {
       if (!online) return { c, manca };
       if (!conGiorni.has(c.id)) manca.push({ k: "csv", t: "Scheda CSV (allenamento) da caricare" });
       if (c.nutrizione_attiva !== false && !conPiano.has(c.id)) manca.push({ k: "nutri", t: "Piano nutrizionale da inserire" });
+      if (c.nutrizione_attiva !== false && conPiano.has(c.id)) avvisiNutrizione(d.piani.filter((p) => p.client_id === c.id), oggi).forEach((t, i) => manca.push({ k: "nu" + i, t: "Alimentazione: " + t }));
       return { c, manca };
     })
     .filter((r) => r.manca.length > 0);
@@ -10241,6 +10293,9 @@ function OggiCoach({ clients, onSelect, vai }) {
         try { const { data: gg0 } = await supabase.from("gruppi_bulb").select("*"); gruppi = Object.fromEntries((gg0 || []).map((g) => [g.id, g])); } catch (e) { /* ignora */ }
         const { count: richieste } = await supabase.from("calendar_events").select("id", { count: "exact", head: true }).eq("stato", "richiesta");
         const { count: checkDaEsaminare } = await supabase.from("checkins").select("id", { count: "exact", head: true }).eq("stato", "ricevuto");
+        let commenti = 0; try { const { count } = await supabase.from("note_allenamento").select("client_id", { count: "exact", head: true }).eq("coach_vista", false).not("nota", "is", null); commenti = count || 0; } catch (e) { /* ignora */ }
+        let appuntiNuovi = 0; try { const { count } = await supabase.from("appunti").select("client_id", { count: "exact", head: true }).eq("nuovo_per_coach", true); appuntiNuovi = count || 0; } catch (e) { /* ignora */ }
+        let daSaldare = 0; try { const { data: ps } = await supabase.from("payments").select("client_id").eq("stato", "da_saldare"); daSaldare = new Set((ps || []).map((x) => x.client_id)).size; } catch (e) { /* ignora */ }
         const { data: msg } = await supabase.from("messaggi").select("client_id, mittente, created_at").order("created_at", { ascending: false }).limit(1000);
         const ultimoMsg = {};
         (msg || []).forEach((m) => { if (!ultimoMsg[m.client_id]) ultimoMsg[m.client_id] = m; });
@@ -10258,7 +10313,7 @@ function OggiCoach({ clients, onSelect, vai }) {
         const pag = await leggiTutto(() => supabase.from("payments").select("client_id, stato").order("id"));
         const pagato = {};
         pag.forEach((r) => { if (r.stato === "saldato") pagato[r.client_id] = true; });
-        if (vivo) setDati({ gruppi, ev: ev || [], richieste: richieste || 0, checkDaEsaminare: checkDaEsaminare || 0, ultimoMsg, ultimoCarico, primoCheck, conGiorni, pagato });
+        if (vivo) setDati({ gruppi, ev: ev || [], richieste: richieste || 0, checkDaEsaminare: checkDaEsaminare || 0, commenti, appuntiNuovi, daSaldare, ultimoMsg, ultimoCarico, primoCheck, conGiorni, pagato });
       } catch (e) { if (vivo) setDati({ ev: [], richieste: 0, checkDaEsaminare: 0, ultimoMsg: {}, ultimoCarico: {}, primoCheck: {}, conGiorni: {}, pagato: {} }); }
     })();
     return () => { vivo = false; };
@@ -10290,7 +10345,7 @@ function OggiCoach({ clients, onSelect, vai }) {
       }
       v.push({
       key: e.id, ora: e.ora ? e.ora.slice(0, 5) : null, titolo: nomeEv(e), clientId: e.client_id,
-      sub: `${e.tipo === "lezione" ? "Lezione 1:1" : e.tipo === "personale" ? "Personale" : "Call"}${e.luogo ? ` · ${e.luogo}` : ""}${e.stato === "richiesta" ? " · da confermare" : ""}`,
+      sub: `${e.tipo === "lezione" ? "Lezione 1:1" : e.tipo === "personale" ? "Personale" : "Call"}${e.luogo ? ` · ${e.luogo}` : ""}${e.tipo === "lezione" && e.stato !== "richiesta" ? (e.sala_prenotata ? " · sala ✓" : " · sala da prenotare") : ""}${e.stato === "richiesta" ? " · da confermare" : ""}`,
       });
     });
     clients.forEach((c) => {
@@ -10362,6 +10417,27 @@ function OggiCoach({ clients, onSelect, vai }) {
   return (
     <div className="space-y-4">
       {gruppoAperto && <SessioneGruppo gruppo={gruppoAperto} onClose={() => setGruppoAperto(null)} onChanged={() => {}} onSelect={onSelect} />}
+      <Card className="p-4 space-y-1">
+        <p className="text-xs uppercase tracking-wide text-slate-500 font-medium pb-1">Da fare adesso</p>
+        {(() => {
+          const lezSala = new Set(attivi.filter((e) => e.tipo === "lezione" && e.stato !== "richiesta" && !e.sala_prenotata).map((e) => (e.gruppo_id ? `${e.gruppo_id}|${e.data}|${e.ora}` : e.id))).size;
+          const righeDaFare = [
+            { n: dati.richieste, label: "Richieste di call o lezione da confermare", dove: "notifiche" },
+            { n: dati.checkDaEsaminare, label: "Check da rivedere", dove: "notifiche" },
+            { n: dati.commenti, label: "Commenti sugli allenamenti a cui rispondere", dove: "notifiche" },
+            { n: dati.appuntiNuovi, label: "Appunti nuovi dalle clienti", dove: "chat" },
+            { n: lezSala, label: "Lezioni dei prossimi 7 giorni con sala da prenotare", dove: "lezioni" },
+            { n: dati.daSaldare, label: "Clienti con pagamento da saldare", dove: "guadagni" },
+          ].filter((r) => r.n > 0);
+          if (righeDaFare.length === 0) return <p className="text-sky-600 text-sm">Niente di urgente: sei a posto ✓ ✨</p>;
+          return righeDaFare.map((r) => (
+            <button key={r.label} onClick={() => vai(r.dove)} className="w-full flex items-center justify-between py-2 text-left border-b border-slate-100 last:border-0">
+              <span className="text-sm text-slate-700">{r.label}</span>
+              <span className="text-xs font-bold rounded-full px-2.5 py-0.5 bg-sky-100 text-sky-800">{r.n}</span>
+            </button>
+          ));
+        })()}
+      </Card>
       <Giorno titolo="Oggi" data={oggi} />
       <Giorno titolo="In programma domani" data={domani} />
 
@@ -16152,6 +16228,7 @@ function AdminList({ clients, onSelect, onChanged, vista, setVista, backupInCors
   const [chatNonLette, setChatNonLette] = useState(0);
   const [candidatureNuove, setCandidatureNuove] = useState(0);
   const [sfideDaFare, setSfideDaFare] = useState(0);
+  const [salaDaPrenotare, setSalaDaPrenotare] = useState(0);
 
   const caricaNonLetteCoach = async () => {
     const { count: r } = await supabase.from("calendar_events").select("id", { count: "exact", head: true }).eq("stato", "richiesta");
@@ -16161,6 +16238,11 @@ function AdminList({ clients, onSelect, onChanged, vista, setVista, backupInCors
     let cn = 0; try { const { count } = await supabase.from("note_allenamento").select("client_id", { count: "exact", head: true }).eq("coach_vista", false).not("nota", "is", null); cn = count || 0; } catch (e) { /* ignora */ }
     setNonLetteCoach((r || 0) + (c || 0) + cn); // i messaggi automatici non fanno più numero né notifica
     try { setSfideDaFare(await contaSfideCoach()); } catch (e) { /* non blocca mai il caricamento */ }
+    try {
+      const o = formatDataLocale(new Date());
+      const { data: lz } = await supabase.from("calendar_events").select("id, data, ora, gruppo_id, stato").eq("tipo", "lezione").eq("sala_prenotata", false).gte("data", o).lte("data", addGiorni(o, 7));
+      setSalaDaPrenotare(new Set((lz || []).filter((e) => e.stato !== "annullata" && e.stato !== "persa" && e.stato !== "richiesta").map((e) => (e.gruppo_id ? `${e.gruppo_id}|${e.data}|${e.ora}` : e.id))).size);
+    } catch (e) { /* non blocca mai il caricamento */ }
   };
   const caricaCandidatureNuove = async () => {
     const { count } = await supabase.from("lista_attesa").select("id", { count: "exact", head: true }).eq("contattata", false).is("client_id", null);
@@ -16248,7 +16330,7 @@ function AdminList({ clients, onSelect, onChanged, vista, setVista, backupInCors
 
       {(() => {
         const voci = [
-          { k: "oggi", l: "Oggi" }, { k: "lista", l: "Lista" }, { k: "calendario", l: "Calendario" }, { k: "lezioni", l: "Lezioni" },
+          { k: "oggi", l: "Oggi" }, { k: "lista", l: "Lista" }, { k: "calendario", l: "Calendario" }, { k: "lezioni", l: "Lezioni", b: salaDaPrenotare },
           { k: "notifiche", l: "Notifiche", b: nonLetteCoach + nuoveDaCompletare.length + promemoriaDomani.length },
           { k: "guadagni", l: "Guadagni" }, { k: "candidature", l: "Lista d'attesa", b: candidatureNuove },
           { k: "chat", l: "Appunti", b: chatNonLette }, { k: "statistiche", l: "Statistiche" },
