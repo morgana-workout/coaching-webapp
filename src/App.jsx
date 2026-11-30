@@ -889,17 +889,39 @@ function RiepilogoSettimana({ client }) {
 
 /* Tema natalizio lato cliente: attivo solo a dicembre. Neve leggera (si ferma se la cliente ha ridotto le animazioni), ghirlanda sottile, tocco di rosso. */
 function NeveNatale() {
-  const fiocchi = Array.from({ length: 16 }).map((_, i) => ({ sx: 2 + ((i * 37) % 95), dim: 14 + ((i * 5) % 12), dur: 22 + ((i * 3) % 12), rit: -((i * 2.9) % 30), op: 0.8 + ((i * 7) % 3) * 0.1, tondo: i % 2 === 1 }));
-  return (
-    <div aria-hidden="true" className="neve-natale" style={{ position: "fixed", inset: 0, pointerEvents: "none", overflow: "hidden", zIndex: 50 }}>
-      <style>{"@keyframes neveGiu{0%{transform:translate3d(0,-8vh,0)}50%{transform:translate3d(14px,50vh,0)}100%{transform:translate3d(-6px,108vh,0)}}"}</style>
-      {fiocchi.map((f, i) => f.tondo ? (
-        <span key={i} style={{ position: "absolute", top: 0, left: `${f.sx}%`, width: f.dim * 0.55, height: f.dim * 0.55, borderRadius: "50%", background: "#ffffff", boxShadow: "0 0 0 1.5px #8DBDE8", opacity: f.op, animation: `neveGiu ${f.dur}s linear ${f.rit}s infinite` }} />
-      ) : (
-        <span key={i} style={{ position: "absolute", top: 0, left: `${f.sx}%`, fontSize: f.dim, lineHeight: 1, color: "#4F94D4", opacity: f.op, animation: `neveGiu ${f.dur}s linear ${f.rit}s infinite` }}>{"\u2744\uFE0E"}</span>
-      ))}
-    </div>
-  );
+  const ref = React.useRef(null);
+  React.useEffect(() => {
+    const cv = ref.current;
+    if (!cv) return undefined;
+    const ctx = cv.getContext("2d");
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    let W = 0, H = 0, raf = 0;
+    const misura = () => { W = window.innerWidth; H = window.innerHeight; cv.width = W * dpr; cv.height = H * dpr; };
+    misura();
+    window.addEventListener("resize", misura);
+    // Posizione calcolata dall'orologio: la velocità è sempre la stessa, anche se il telefono salta qualche fotogramma
+    const fiocchi = Array.from({ length: 18 }).map((_, i) => ({ x: ((i * 37) % 97) / 97, v: 26 + ((i * 7) % 5) * 7, r: 3 + (i % 4), off: (i * 113) % 900, fase: i * 1.7, glifo: i % 2 === 0 }));
+    const disegna = () => {
+      const t = Date.now() / 1000;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, W, H);
+      fiocchi.forEach((f) => {
+        const y = ((t * f.v + f.off) % (H + 40)) - 20;
+        const x = f.x * W + Math.sin(t * 0.5 + f.fase) * 10;
+        if (f.glifo) {
+          ctx.font = `${f.r * 5}px sans-serif`; ctx.fillStyle = "#4F94D4"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+          ctx.fillText("\u2744\uFE0E", x, y);
+        } else {
+          ctx.beginPath(); ctx.arc(x, y, f.r, 0, Math.PI * 2); ctx.fillStyle = "#ffffff"; ctx.fill();
+          ctx.lineWidth = 1.5; ctx.strokeStyle = "#8DBDE8"; ctx.stroke();
+        }
+      });
+      raf = requestAnimationFrame(disegna);
+    };
+    raf = requestAnimationFrame(disegna);
+    return () => { cancelAnimationFrame(raf); window.removeEventListener("resize", misura); };
+  }, []);
+  return <canvas ref={ref} aria-hidden="true" style={{ position: "fixed", left: 0, top: 0, width: "100vw", height: "100vh", pointerEvents: "none", zIndex: 50 }} />;
 }
 function ClientHome({ client, onAggiornato, menu = [], onApri, lezioneProssima = null }) {
   const [prenotaAperto, setPrenotaAperto] = useState(false);
