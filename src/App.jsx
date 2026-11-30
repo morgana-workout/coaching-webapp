@@ -9909,6 +9909,7 @@ function CalendarioAgenda({ clients, onSelect }) {
   const [eventoInModifica, setEventoInModifica] = useState(null);
   const [gruppiCal, setGruppiCal] = useState({});
   const [gruppoAperto, setGruppoAperto] = useState(null);
+  const [giornoSel, setGiornoSel] = useState(() => formatDataLocale(new Date()));
 
   const caricaEventi = async () => {
     const { data } = await supabase.from("calendar_events").select("*, clients(nome, cognome)").order("data");
@@ -10012,6 +10013,45 @@ function CalendarioAgenda({ clients, onSelect }) {
     return [...senzaOrario, ...conOrario];
   };
 
+  const ds0Label = (d) => new Date(`${d}T12:00:00`).toLocaleDateString("it-IT", { weekday: "long", day: "numeric", month: "long" }) + (d === formatDataLocale(new Date()) ? " · oggi" : "");
+  const rigaEvento = (e, i, conData) => (
+          <Card key={i} className="p-3 flex items-center gap-3">
+            {e.gruppoId ? (
+              <button onClick={() => setGruppoAperto(gruppiCal[e.gruppoId] || { id: e.gruppoId, nome: e.nome })} className="flex-1 min-w-0 flex items-center gap-3 text-left">
+                <span className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${COLORE_TIPO[e.tipo]}`} />
+                {e.ora && <span className="text-slate-500 text-xs font-medium w-10 flex-shrink-0">{e.ora}</span>}
+                <div className="flex-1 min-w-0">
+                  <p className="font-medium text-slate-700 "><Ic n="users"/> {e.nome}</p>
+                  <p className="text-slate-500 text-xs ">{conData && e.data.split("-").reverse().join("/") + " — "}{e.label}</p>
+                </div>
+              </button>
+            ) : e.clientId ? (
+              <button onClick={() => onSelect(e.clientId)} className="flex-1 min-w-0 flex items-center gap-3 text-left">
+                <span className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${COLORE_TIPO[e.tipo]}`} />
+                {e.ora && <span className="text-slate-500 text-xs font-medium w-10 flex-shrink-0">{e.ora}</span>}
+                <div className="flex-1 min-w-0">
+                  <p className="font-medium text-slate-700 ">{e.nome}</p>
+                  <p className="text-slate-500 text-xs ">{conData && e.data.split("-").reverse().join("/") + " — "}{e.label}</p>
+                </div>
+              </button>
+            ) : (
+              <div className="flex-1 min-w-0 flex items-center gap-3">
+                <span className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${COLORE_TIPO[e.tipo]}`} />
+                {e.ora && <span className="text-slate-500 text-xs font-medium w-10 flex-shrink-0">{e.ora}</span>}
+                <div className="flex-1 min-w-0">
+                  <p className="font-medium text-slate-700 ">{e.nome}</p>
+                  <p className="text-slate-500 text-xs ">{conData && e.data.split("-").reverse().join("/") + " — "}{e.label}</p>
+                </div>
+              </div>
+            )}
+            {e.id && (
+              <button onClick={() => setEventoInModifica(e.tutti ? { ...e.raw, tutti: e.tutti } : e.raw)} className="text-slate-300 hover:text-slate-600 flex-shrink-0 px-1"><Ic n="edit" bare/></button>
+            )}
+            {(e.clientId || e.gruppoId) && <ChevronRight size={16} className="text-slate-300 flex-shrink-0" />}
+            
+          </Card>
+  );
+
   const eventiVisibili = giornoFiltro
     ? ordinaGiornoSingolo(eventiDelGiorno(giornoFiltro))
     : eventi.filter((e) => e.tipo !== "messaggi" && e.data >= oggi.toISOString().slice(0, 10)).sort((a, b) => a.data.localeCompare(b.data) || (a.ora || "").localeCompare(b.ora || "")).slice(0, 15);
@@ -10022,6 +10062,11 @@ function CalendarioAgenda({ clients, onSelect }) {
         <button onClick={() => setMostraForm(true)} className="w-full bg-slate-800 text-white text-sm font-medium rounded-xl py-2">+ Aggiungi evento (lezione, call o personale)</button>
       )}
       {mostraForm && <NuovoEventoForm clients={clients} onAnnulla={() => setMostraForm(false)} onSalvato={() => { setMostraForm(false); caricaEventi(); }} />}
+      {eventoInModifica && (
+      <EditEventoForm evento={eventoInModifica} onAnnulla={() => setEventoInModifica(null)}
+          onSalvato={() => { setEventoInModifica(null); caricaEventi(); }} />
+      )}
+      {gruppoAperto && <SessioneGruppo gruppo={gruppoAperto} onClose={() => setGruppoAperto(null)} onChanged={caricaEventi} onSelect={onSelect} />}
 
       {(() => {
         const lun = new Date(); lun.setHours(12, 0, 0, 0); lun.setDate(lun.getDate() - ((lun.getDay() + 6) % 7));
@@ -10036,8 +10081,8 @@ function CalendarioAgenda({ clients, onSelect }) {
                 const evs = eventi.filter((e) => e.data === ds && e.tipo !== "promemoria");
                 const attivo = ds === oggiStr;
                 return (
-                  <button key={ds} onClick={() => { setMese(d.getMonth()); setAnno(d.getFullYear()); setGiornoFiltro(d.getDate()); }}
-                    className={`rounded-xl py-2 flex flex-col items-center gap-1 border ${attivo ? "border-sky-400 bg-sky-50" : "border-slate-200 bg-white"}`}>
+                  <button key={ds} onClick={() => setGiornoSel(ds)}
+                    className={`rounded-xl py-2 flex flex-col items-center gap-1 border ${ds === giornoSel ? "border-sky-600 bg-sky-100" : attivo ? "border-sky-300 bg-sky-50" : "border-slate-200 bg-white"}`}>
                     <span className="text-[10px] text-slate-400">{["D", "L", "M", "M", "G", "V", "S"][d.getDay()]}</span>
                     <span className="text-sm font-medium text-slate-700">{d.getDate()}</span>
                     <span className="flex gap-0.5 flex-wrap justify-center min-h-[6px] px-0.5">
@@ -10047,6 +10092,11 @@ function CalendarioAgenda({ clients, onSelect }) {
                   </button>
                 );
               })}
+            </div>
+            <div className="space-y-2 mt-2">
+              <p className="text-xs font-semibold text-sky-800 capitalize px-1">{ds0Label(giornoSel)}</p>
+              {ordinaGiornoSingolo(eventi.filter((e) => e.data === giornoSel && e.tipo !== "messaggi")).map((e, i) => rigaEvento(e, "s" + i, false))}
+              {eventi.filter((e) => e.data === giornoSel && e.tipo !== "messaggi").length === 0 && <p className="text-slate-400 text-sm px-1">Niente in programma in questo giorno.</p>}
             </div>
           </div>
         );
@@ -10093,49 +10143,8 @@ function CalendarioAgenda({ clients, onSelect }) {
         {giornoFiltro && (
           <button onClick={() => setGiornoFiltro(null)} className="text-sky-600 text-xs font-medium">← Vedi tutte le prossime scadenze</button>
         )}
-        {eventoInModifica && (
-          <EditEventoForm evento={eventoInModifica} onAnnulla={() => setEventoInModifica(null)}
-            onSalvato={() => { setEventoInModifica(null); caricaEventi(); }} />
-        )}
-        {gruppoAperto && <SessioneGruppo gruppo={gruppoAperto} onClose={() => setGruppoAperto(null)} onChanged={caricaEventi} onSelect={onSelect} />}
         {eventiVisibili.length === 0 && <p className="text-slate-400 text-sm px-1">Nessun evento {giornoFiltro ? "in questo giorno" : "in programma"}.</p>}
-        {eventiVisibili.map((e, i) => (
-          <Card key={i} className="p-3 flex items-center gap-3">
-            {e.gruppoId ? (
-              <button onClick={() => setGruppoAperto(gruppiCal[e.gruppoId] || { id: e.gruppoId, nome: e.nome })} className="flex-1 min-w-0 flex items-center gap-3 text-left">
-                <span className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${COLORE_TIPO[e.tipo]}`} />
-                {e.ora && <span className="text-slate-500 text-xs font-medium w-10 flex-shrink-0">{e.ora}</span>}
-                <div className="flex-1 min-w-0">
-                  <p className="font-medium text-slate-700 "><Ic n="users"/> {e.nome}</p>
-                  <p className="text-slate-500 text-xs ">{!giornoFiltro && e.data.split("-").reverse().join("/") + " — "}{e.label}</p>
-                </div>
-              </button>
-            ) : e.clientId ? (
-              <button onClick={() => onSelect(e.clientId)} className="flex-1 min-w-0 flex items-center gap-3 text-left">
-                <span className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${COLORE_TIPO[e.tipo]}`} />
-                {e.ora && <span className="text-slate-500 text-xs font-medium w-10 flex-shrink-0">{e.ora}</span>}
-                <div className="flex-1 min-w-0">
-                  <p className="font-medium text-slate-700 ">{e.nome}</p>
-                  <p className="text-slate-500 text-xs ">{!giornoFiltro && e.data.split("-").reverse().join("/") + " — "}{e.label}</p>
-                </div>
-              </button>
-            ) : (
-              <div className="flex-1 min-w-0 flex items-center gap-3">
-                <span className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${COLORE_TIPO[e.tipo]}`} />
-                {e.ora && <span className="text-slate-500 text-xs font-medium w-10 flex-shrink-0">{e.ora}</span>}
-                <div className="flex-1 min-w-0">
-                  <p className="font-medium text-slate-700 ">{e.nome}</p>
-                  <p className="text-slate-500 text-xs ">{!giornoFiltro && e.data.split("-").reverse().join("/") + " — "}{e.label}</p>
-                </div>
-              </div>
-            )}
-            {e.id && (
-              <button onClick={() => setEventoInModifica(e.tutti ? { ...e.raw, tutti: e.tutti } : e.raw)} className="text-slate-300 hover:text-slate-600 flex-shrink-0 px-1"><Ic n="edit" bare/></button>
-            )}
-            {(e.clientId || e.gruppoId) && <ChevronRight size={16} className="text-slate-300 flex-shrink-0" />}
-            
-          </Card>
-        ))}
+        {eventiVisibili.map((e, i) => rigaEvento(e, i, !giornoFiltro))}
       </div>
       <InRitardoCalendario clients={clients} onSelect={onSelect} />
     </div>
