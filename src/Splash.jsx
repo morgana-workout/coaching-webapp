@@ -32,7 +32,7 @@ export default function Splash() {
       aria-hidden="true"
       style={{ position: "fixed", inset: 0, zIndex: 200000, background: "#fff", display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden", opacity: esce ? 0 : 1, transition: `opacity ${DISSOLVENZA}ms cubic-bezier(.4,0,.2,1)`, pointerEvents: esce ? "none" : "auto" }}
     >
-      <img src={logoApp()} alt="" style={{ width: ePeriodoNatale() ? 260 : 170, height: "auto", transform: esce ? "scale(8)" : "scale(1)", opacity: esce ? 0 : 1, transition: `transform ${DISSOLVENZA}ms cubic-bezier(.3,0,.2,1), opacity ${DISSOLVENZA * 0.8}ms ease-out` }} />
+      <img src={logoApp()} alt="" style={{ width: ePeriodoNatale() ? 280 : 190, height: "auto", transform: esce ? "scale(8)" : "scale(1)", opacity: esce ? 0 : 1, transition: `transform ${DISSOLVENZA}ms cubic-bezier(.3,0,.2,1), opacity ${DISSOLVENZA * 0.8}ms ease-out` }} />
     </div>
   );
 }
