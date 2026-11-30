@@ -53,12 +53,21 @@ input:focus, textarea:focus, select:focus { outline: none; box-shadow: 0 0 0 3px
         } catch (e) { logoPronto = true; }
         function esci() {
           var el = document.getElementById("splash");
-          if (!el || el.className === "esce") return;
-          el.getBoundingClientRect(); // il logo deve essere già disegnato prima di partire (necessario su iPhone)
-          requestAnimationFrame(function () { requestAnimationFrame(function () {
-            el.className = "esce";
-            setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 1300);
-          }); });
+          if (!el || el.getAttribute("data-esce")) return;
+          el.setAttribute("data-esce", "1");
+          var img = el.querySelector("img");
+          var DUR = 1100, t0 = 0;
+          function rimuovi() { if (el.parentNode) el.parentNode.removeChild(el); }
+          setTimeout(rimuovi, DUR + 900); // sicurezza
+          // L'animazione è guidata da qui (non dai CSS), così parte anche se il telefono riduce le animazioni
+          function passo(ora) {
+            if (!t0) t0 = ora;
+            var k = Math.min(1, (ora - t0) / DUR), e = 1 - Math.pow(1 - k, 3);
+            if (img) { img.style.transition = "none"; img.style.transform = "scale(" + (1 + 7 * e) + ")"; img.style.opacity = String(Math.max(0, 1 - k / 0.8)); }
+            el.style.opacity = String(1 - e * e);
+            if (k < 1) requestAnimationFrame(passo); else rimuovi();
+          }
+          requestAnimationFrame(passo);
         }
         window.splashEsci = function () { paginaPronta = true; tenta(); };
         window.addEventListener("load", function () { window.splashEsci(); }); // pagina pronta
