@@ -53,6 +53,7 @@ export default function AnalisiCibo({ client }) {
   const [giorni, setGiorni] = useState(14);
   const [voci, setVoci] = useState(null);
   const [piano, setPiano] = useState(null);
+  const [piani, setPiani] = useState([]);
   const [checks, setChecks] = useState([]);
   const [imp, setImp] = useState({ prep: false, fase: null });
   const [invio, setInvio] = useState(false);
@@ -78,6 +79,7 @@ export default function AnalisiCibo({ client }) {
       const { data: i } = await supabase.from("analisi_cibo_impostazioni").select("*").eq("client_id", client.id).maybeSingle();
       const { data: ck } = await supabase.from("checkins").select("data_check, peso_kg").eq("client_id", client.id).order("data_check");
       if (!vivo) return;
+      setPiani(p || []);
       setPiano(client.nutrizione_attiva === false && !daNutrizionista ? null : pianoAttivoLocale(p));
       setChecks(ck || []);
       if (i) setImp({ prep: !!i.prep, fase: i.fase || null });
@@ -131,6 +133,15 @@ export default function AnalisiCibo({ client }) {
   const peso = Number(ultimoCheckPeso?.peso_kg) || Number(client.peso_kg) || null;
   const haIntake = a.compilati.length > 0;
   const haPiano = !!(piano && piano.kcal);
+  // il confronto usa il target dei cicli davvero in vigore nei giorni registrati (media pesata sui giorni), non solo il ciclo di oggi
+  const pianoT = (() => {
+    if (!piano) return piano;
+    const ord = (piani || []).filter((r) => r.kcal != null).sort((x, y) => (x.data_inizio || x.data_aggiornamento || "").localeCompare(y.data_inizio || y.data_aggiornamento || ""));
+    if (!ord.length || !a.compilati.length) return piano;
+    let nn = 0; const t = { kcal: 0, proteine_g: 0, carboidrati_g: 0, grassi_g: 0 };
+    a.compilati.forEach((g) => { let r = null; ord.forEach((p0) => { const i = p0.data_inizio || p0.data_aggiornamento; if (i && i <= g.data && (!p0.data_fine || p0.data_fine >= g.data)) r = p0; }); if (!r) return; nn++; t.kcal += Number(r.kcal) || 0; t.proteine_g += Number(r.proteine_g) || 0; t.carboidrati_g += Number(r.carboidrati_g) || 0; t.grassi_g += Number(r.grassi_g) || 0; });
+    return nn ? { ...piano, kcal: t.kcal / nn, proteine_g: t.proteine_g / nn, carboidrati_g: t.carboidrati_g / nn, grassi_g: t.grassi_g / nn, _giorni: nn } : piano;
+  })();
   const soglia = prep ? 0.05 : 0.1;
 
   // ---- fonti disponibili: si valuta solo ciò che c'è, quello che manca non viene penalizzato ----
@@ -161,7 +172,7 @@ export default function AnalisiCibo({ client }) {
 
   // 2) confronto con il piano (macros assegnati da te, o approssimativi della nutrizionista)
   if (haPiano) {
-    const tk = Number(piano.kcal), tpro = Number(piano.proteine_g), tc = Number(piano.carboidrati_g), tg = Number(piano.grassi_g);
+    const tk = Number(pianoT.kcal), tpro = Number(pianoT.proteine_g), tc = Number(pianoT.carboidrati_g), tg = Number(pianoT.grassi_g);
     if (haIntake && a.compilati.length >= 3) {
       const dk = (a.mk - tk) / tk;
       if (fase === "cut" && dk > 0.03) push("r", `In fase di deficit (cut): intake medio +${n0(a.mk - tk)} kcal rispetto al piano, bilancio energetico non negativo.`);
@@ -191,7 +202,7 @@ export default function AnalisiCibo({ client }) {
   // 3) controllo incrociato con il peso: usa il dato più oggettivo disponibile
   if (tp) {
     const p = tp.pct;
-    const sulPiano = haIntake && haPiano ? Math.abs((a.mk - Number(piano.kcal)) / Number(piano.kcal)) <= 0.07 : null;
+    const sulPiano = haIntake && haPiano ? Math.abs((a.mk - Number(pianoT.kcal)) / Number(pianoT.kcal)) <= 0.07 : null;
     if (fase === "cut") {
       if (p > -0.1) push("a", `Peso ${p > 0.1 ? "in aumento" : "stabile"} (${tp.kgSett >= 0 ? "+" : ""}${tp.kgSett.toFixed(2).replace(".", ",")} kg/sett.) in fase di cut${sulPiano ? ": intake registrato in linea col piano, quindi verificare accuratezza del tracciamento (porzioni, condimenti, fuori pasto) e dispendio (NEAT)" : haPiano ? ": verificare l'aderenza al piano" : ""}.`);
       else if (p < -1) push("r", `Calo ponderale rapido (${tp.pct.toFixed(2).replace(".", ",")}% a settimana): rischio di perdita di massa magra, valutare di aumentare le kcal.`);
@@ -221,7 +232,7 @@ export default function AnalisiCibo({ client }) {
       const { data: { session } } = await supabase.auth.getSession();
       if (session && nm?.id) supabase.functions.invoke("invia-push", { body: { evento: "messaggio", messaggio_id: nm.id }, headers: { Authorization: `Bearer ${session.access_token}` } }).catch(() => {});
       setInviato(true);
-    } catch (e) { alert("Non sono riuscita a mandare il messaggio. Riprova."); }
+    } catch (e) { alert("Il messaggio non è partito. Controlla la connessione e riprova."); }
     setInvio(false);
   };
 
@@ -229,7 +240,7 @@ export default function AnalisiCibo({ client }) {
     <button onClick={onClick} className={`px-2.5 py-1 rounded-full text-xs font-medium ${attivo ? "bg-slate-800 text-white" : "bg-slate-100 text-slate-500"}`}>{children}</button>
   );
 
-  const pk = haPiano ? Number(piano.kcal) : 0;
+  const pk = haPiano ? Number(pianoT.kcal) : 0;
   const pctKcal = (g, k) => (pk && g ? Math.round(((g * k) / pk) * 100) : null);
 
   return (
@@ -306,10 +317,11 @@ export default function AnalisiCibo({ client }) {
             </ResponsiveContainer>
           </div>
           <p className="text-xs uppercase tracking-wide text-slate-500 font-medium pt-1">Media al giorno sui {a.compilati.length} giorni registrati{haPiano ? " vs piano" : ""}</p>
-          <Barra etichetta="Kcal" valore={n0(a.mk)} target={haPiano ? Number(piano.kcal) : null} colore="bg-slate-500" />
-          <Barra etichetta="Proteine g" valore={n0(a.mp)} target={haPiano ? Number(piano.proteine_g) : null} colore="bg-sky-500" />
-          <Barra etichetta="Carboidrati g" valore={n0(a.mc)} target={haPiano ? Number(piano.carboidrati_g) : null} colore="bg-slate-800" />
-          <Barra etichetta="Grassi g" valore={n0(a.mg)} target={haPiano ? Number(piano.grassi_g) : null} colore="bg-slate-400" />
+          <Barra etichetta="Kcal" valore={n0(a.mk)} target={haPiano ? Number(pianoT.kcal) : null} colore="bg-slate-500" />
+          <Barra etichetta="Proteine g" valore={n0(a.mp)} target={haPiano ? Number(pianoT.proteine_g) : null} colore="bg-sky-500" />
+          <Barra etichetta="Carboidrati g" valore={n0(a.mc)} target={haPiano ? Number(pianoT.carboidrati_g) : null} colore="bg-slate-800" />
+          <Barra etichetta="Grassi g" valore={n0(a.mg)} target={haPiano ? Number(pianoT.grassi_g) : null} colore="bg-slate-400" />
+          {haPiano && pianoT?._giorni > 0 && <p className="text-[11px] text-slate-400">Target = media dei cicli in vigore nei giorni registrati.</p>}
           {!haPiano && <p className="text-[11px] text-slate-400">Nessun piano attivo: vedi solo cosa mangia, senza confronto.{peso ? ` Proteine: ${(a.mp / peso).toFixed(1)} g per kg.` : ""}</p>}
         </Card>
       )}

@@ -35,18 +35,23 @@ function calcola(client, d) {
   const online = client.tipo_servizio === "online" || client.tipo_servizio === "ibrido";
 
   // ALLENAMENTO: giorni allenati (obiettivo 12 in 30 gg = 3 a settimana) 60% + progressione carichi 40%
-  const giorniTr = (r) => new Set(d.tr.filter((x) => dentro(x.data, r)).map((x) => x.data)).size;
-  const costanza = (r) => clamp((giorniTr(r) / 12) * 100);
+  // sedute = giorni con log allenamento + lezioni in presenza svolte; obiettivo = giorni del programma attuale (3 a settimana se non c'è)
+  const giorniTr = (r) => new Set([...d.tr, ...(d.lez || [])].filter((x) => dentro(x.data, r)).map((x) => x.data)).size;
+  const nProg = (d.gio || []).filter((g) => !g.scheda_archiviata).length;
+  const obSed = nProg ? clamp(Math.round((nProg * 30) / 7), 4, 30) : 12;
+  const costanza = (r) => clamp((giorniTr(r) / obSed) * 100);
+  // carichi di scarico programmato o fatti in altra palestra non entrano nel confronto di progressione
+  const nonConfr = (g) => (d.sca || []).some((s) => g >= s.dal && g <= (s.al || s.dal)) || (d.cam || []).some((c) => c.dal === g);
   // per ogni esercizio: media dei massimali di sessione (la serie piu' pesante di ogni giorno), cosi' le serie di avvicinamento non pesano
-  const mediaKg = (r) => { const sessioni = {}; d.tr.filter((x) => dentro(x.data, r) && Number(x.kg) > 0).forEach((x) => { const e = (sessioni[x.exercise_id] = sessioni[x.exercise_id] || {}); e[x.data] = Math.max(e[x.data] || 0, Number(x.kg)); }); return Object.fromEntries(Object.entries(sessioni).map(([k, v]) => { const m = Object.values(v); return [k, m.reduce((a, b) => a + b, 0) / m.length]; })); };
+  const mediaKg = (r) => { const sessioni = {}; d.tr.filter((x) => dentro(x.data, r) && Number(x.kg) > 0 && !nonConfr(x.data)).forEach((x) => { const e = (sessioni[x.exercise_id] = sessioni[x.exercise_id] || {}); e[x.data] = Math.max(e[x.data] || 0, Number(x.kg)); }); return Object.fromEntries(Object.entries(sessioni).map(([k, v]) => { const m = Object.values(v); return [k, m.reduce((a, b) => a + b, 0) / m.length]; })); };
   const kgC = mediaKg(rangeCorr), kgP = mediaKg(rangePrec);
   const comuni = Object.keys(kgC).filter((k) => kgP[k]);
   const prog = comuni.length >= 2 ? clamp(50 + (media(comuni.map((k) => ((kgC[k] - kgP[k]) / kgP[k]) * 100)) / 5) * 50) : null; // +5% medio = 100, 0 = 50, -5% = 0
   const trCorr = giorniTr(rangeCorr), trPrec = giorniTr(rangePrec);
   if (trCorr > 0 || trPrec > 0) {
     const sc = prog === null ? costanza(rangeCorr) : costanza(rangeCorr) * 0.6 + prog * 0.4;
-    aree.push({ k: "Aderenza all'allenamento", v: Math.round(sc), p: trPrec > 0 ? Math.round(costanza(rangePrec)) : null, nota: giorniTr(rangeCorr) + " sedute in 30 gg" + (prog !== null ? " · carico di lavoro " + (prog >= 55 ? "in progressione" : prog <= 45 ? "in regressione" : "stabile") : "") });
-  } else aree.push({ k: "Aderenza all'allenamento", v: 0, p: null, nota: "nessuna seduta registrata" });
+    aree.push({ k: "Aderenza all'allenamento", v: Math.round(sc), p: trPrec > 0 ? Math.round(costanza(rangePrec)) : null, nota: giorniTr(rangeCorr) + " sedute in 30 gg (obiettivo " + obSed + ")" + (prog !== null ? " · carico di lavoro " + (prog >= 55 ? "in progressione" : prog <= 45 ? "in regressione" : "stabile") : "") });
+  } else aree.push({ k: "Aderenza all'allenamento", v: online ? 0 : null, p: null, nota: online ? "nessuna seduta registrata" : "nessuna seduta registrata: non conteggiata" });
 
   // CORPO: peso e ombelico (ultimo check vs quello di circa 30 giorni prima), letti in base alla fase
   const ck = [...d.ck].filter((c) => c.data_check).sort((a, b) => b.data_check.localeCompare(a.data_check));
@@ -87,7 +92,7 @@ function calcola(client, d) {
     };
     const a = sc(rangeCorr), b = sc(rangePrec);
     if (a) aree.push({ k: "Aderenza nutrizionale", v: Math.round(a.v), p: b ? Math.round(b.v) : null, nota: "registrazione dieta " + a.n + "/30 gg" + (d.piano && Number(d.piano.proteine_g) ? " · apporto proteico " + Math.round(a.pr) + " g/die (target " + d.piano.proteine_g + ")" : "") + (a.kc ? " · energia " + Math.round(a.kc) + " kcal/die" + (d.piano && Number(d.piano.kcal) ? " (piano " + d.piano.kcal + ")" : "") : "") });
-    else aree.push({ k: "Aderenza nutrizionale", v: 0, p: null, nota: "nessuna registrazione dieta" + (d.piano && Number(d.piano.kcal) ? " · piano in corso " + d.piano.kcal + " kcal (P" + (d.piano.proteine_g ?? "—") + " C" + (d.piano.carboidrati_g ?? "—") + " G" + (d.piano.grassi_g ?? "—") + ")" : "") });
+    else aree.push({ k: "Aderenza nutrizionale", v: d.kc.length ? 0 : null, p: null, nota: (d.kc.length ? "nessuna registrazione dieta" : "diario non compilato: non conteggiato") + (d.piano && Number(d.piano.kcal) ? " · piano in corso " + d.piano.kcal + " kcal (P" + (d.piano.proteine_g ?? "—") + " C" + (d.piano.carboidrati_g ?? "—") + " G" + (d.piano.grassi_g ?? "—") + ")" : "") });
   }
 
   // PUNTUALITÀ CHECK: ≤30 gg dall'ultimo = 100, 45 gg o più = 0
@@ -102,7 +107,7 @@ function calcola(client, d) {
   if (client.sesso !== "M" && d.cicloAttivo !== false) {
     const ult = d.ci.map((x) => x.data_inizio).filter(Boolean).sort().pop();
     if (ult) { const x = -gg(ult); aree.push({ k: "Monitoraggio ciclo", v: Math.round(clamp(100 - ((x - 35) / 35) * 100)), p: null, nota: "ultimo inizio ciclo " + x + " gg fa" }); }
-    else aree.push({ k: "Monitoraggio ciclo", v: 0, p: null, nota: "mai registrato" });
+    else aree.push({ k: "Monitoraggio ciclo", v: null, p: null, nota: "non compilato: non conteggiato" });
   }
 
   // BILANCI SETTIMANALI (bilanci_avanzati): aderenza (piano, allenamenti, cardio, prestazioni) e recupero (sonno, energia, fame, stress, dolori, digestione), scala 1-5 -> 0-100
@@ -122,11 +127,16 @@ function calcola(client, d) {
     }
   }
 
+  // IDRATAZIONE: solo se la cliente registra l'acqua; ml bevuti rispetto all'obiettivo dei giorni registrati
+  const aqPct = (r) => media((d.acq || []).filter((x) => dentro(x.data, r) && Number(x.obiettivo_ml) > 0 && Number(x.ml) >= 0).map((x) => clamp((Number(x.ml) / Number(x.obiettivo_ml)) * 100)));
+  const aqC = aqPct(rangeCorr);
+  if (aqC !== null) { const aqP = aqPct(rangePrec); const gi = (d.acq || []).filter((x) => dentro(x.data, rangeCorr)); aree.push({ k: "Idratazione", v: Math.round(aqC), p: aqP === null ? null : Math.round(aqP), nota: gi.length + " giorni registrati · media " + Math.round(media(gi.map((x) => Number(x.ml)))) + " ml/die" }); }
+
   // andamento settimanale (8 settimane): allenamenti (obiettivo 3/sett) e diario (obiettivo 5 gg/sett)
   const settT = [], settK = [];
   for (let w = 7; w >= 0; w--) {
     const r = [giorniFa(w * 7 + 6), giorniFa(w * 7)];
-    const t = clamp((new Set(d.tr.filter((x) => dentro(x.data, r)).map((x) => x.data)).size / 3) * 100);
+    const t = clamp((new Set([...d.tr, ...(d.lez || [])].filter((x) => dentro(x.data, r)).map((x) => x.data)).size / Math.max(1, Math.min(7, nProg || 3))) * 100);
     const k = kcalOn ? clamp((new Set(d.kc.filter((x) => dentro(x.data, r)).map((x) => x.data)).size / 5) * 100) : null;
     settT.push(t); settK.push(k);
   }
@@ -144,6 +154,7 @@ const AREE = [
   ["alimentazione", "Aderenza nutrizionale", true],
   ["bilancio", "Aderenza al bilancio", false],
   ["recupero", "Recupero e abitudini", false],
+  ["idratazione", "Idratazione", false],
   ["corpo", "Composizione corporea", false],
   ["check", "Aderenza al monitoraggio", false],
   ["ciclo", "Monitoraggio ciclo", false],
@@ -247,8 +258,13 @@ export default function AndamentoCliente({ client, checkins }) {
         const inizP = (tuttiPiani || []).filter((r) => r.kcal != null && kP(r) && kP(r) <= oggiP);
         const validiP = inizP.filter((r) => !r.data_fine || r.data_fine >= oggiP);
         const pi = [...(validiP.length ? validiP : inizP)].sort((x, y) => kP(y).localeCompare(kP(x)))[0] || null;
+        const lez = await leggi(() => supabase.from("lezioni_svolte").select("data").eq("client_id", client.id).eq("fatta", true).gte("data", da).order("id"));
+        const { data: sca } = await supabase.from("scarichi").select("dal, al").eq("client_id", client.id);
+        const { data: cam } = await supabase.from("cambi_palestra").select("dal").eq("client_id", client.id);
+        const { data: gio } = await supabase.from("training_days").select("id, scheda_archiviata").eq("client_id", client.id);
+        const { data: acq } = await supabase.from("acqua_giorni").select("data, ml, obiettivo_ml").eq("client_id", client.id).gte("data", da);
         const { data: ai } = await supabase.from("andamento_impostazioni").select("impostazioni").eq("client_id", client.id).maybeSingle();
-        if (vivo) { setRaw(calcola(client, { tr, kc, bil: bil || [], ci: ci || [], ck: checkins || [], cicloAttivo: im?.attivo, fase: an?.fase, piano: pi })); setImp(ai?.impostazioni || {}); }
+        if (vivo) { setRaw(calcola(client, { tr, kc, bil: bil || [], ci: ci || [], ck: checkins || [], cicloAttivo: im?.attivo, fase: an?.fase, piano: pi, lez: lez || [], sca: sca || [], cam: cam || [], gio: gio || [], acq: acq || [] })); setImp(ai?.impostazioni || {}); }
       } catch (e) { if (vivo) setRaw({ errore: true }); }
     })();
     return () => { vivo = false; };

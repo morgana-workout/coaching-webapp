@@ -8568,11 +8568,12 @@ async function esportaPerAnalisiEsterna(client, setInCorso, opz = {}) {
   try {
     const cid = client.id;
     const q = async (tab, ord, asc = true) => { try { return await leggiTutto(() => supabase.from(tab).select("*").eq("client_id", cid).order(ord, { ascending: asc })); } catch (e) { return []; } };
-    const [checkins, notes, piani, kcal, giorni, esercizi, entries, nlog, scarichi, appunti, feedback, cicli, valEst, valBulb, calo, cambiPal, commenti] = await Promise.all([
+    const [checkins, notes, piani, kcal, giorni, esercizi, entries, nlog, scarichi, appunti, feedback, cicli, valEst, valBulb, calo, cambiPal, commenti, bilanci, acqua, lezioniSv] = await Promise.all([
       q("checkins", "data_check"), q("notes", "data"), q("nutrition_plans", "data_aggiornamento"), q("kcal_voci", "data"),
       q("training_days", "ordine"), q("training_exercises", "ordine"), q("training_entries", "data"), q("note_allenamento", "data"),
       q("scarichi", "dal"), q("appunti", "updated_at"), q("feedback_soggettivo", "data"), q("ciclo_mestruale", "data_inizio"),
       q("valutazione_estetica", "data_check"), q("valutazioni_bulb", "data"), q("carichi_calo_log", "data"), q("cambi_palestra", "dal"), q("commenti_check", "created_at"),
+      q("bilanci_avanzati", "settimana"), q("acqua_giorni", "data"), q("lezioni_svolte", "numero"),
     ]);
     const n = (v, u = "") => (v == null || v === "" ? "-" : `${String(v).replace(".", ",")}${u}`);
     const r = [];
@@ -8594,13 +8595,14 @@ async function esportaPerAnalisiEsterna(client, setInCorso, opz = {}) {
     r.push("");
     if (valEst.length) {
       r.push("## Valutazioni estetiche dei check");
-      valEst.forEach((v) => r.push(`- ${v.data_check || ""}: ${typeof v.analisi === "string" ? v.analisi.replace(/\s+/g, " ") : JSON.stringify(v.analisi || v.voti || {})}`));
+      valEst.forEach((v) => r.push(`- ${v.data_check || ""}: ${typeof v.analisi === "string" ? v.analisi.replace(/\s+/g, " ") : JSON.stringify(v.analisi || v.voti || {})}${v.giudizio && Object.keys(v.giudizio).length ? ` · giudizio per zona rispetto al check precedente: ${JSON.stringify(v.giudizio)}` : ""}`));
       r.push("");
     }
 
     r.push("## Piani alimentari");
     piani.forEach((p) => r.push(`- Dal ${p.data_inizio || p.data_aggiornamento || "-"}${p.data_fine ? " al " + p.data_fine : ""}: ${n(p.kcal)} kcal · P ${n(p.proteine_g)} g · C ${n(p.carboidrati_g)} g · G ${n(p.grassi_g)} g${p.note ? " — " + String(p.note).replace(/\s+/g, " ") : ""}`));
     if (!piani.length) r.push("- Nessun piano registrato");
+    else { const primoP = piani.reduce((m, x) => { const d0 = x.data_inizio || x.data_aggiornamento; return d0 && (!m || d0 < m) ? d0 : m; }, ""); const oggiP = formatDataLocale(new Date()); const mp = primoP && primoP <= oggiP ? mediaPiani(piani, primoP, oggiP) : null; if (mp) r.push(`- Media giornaliera dei cicli dal ${primoP} a oggi (pesata sui giorni): ${mp.kcal} kcal · P ${mp.p} g · C ${mp.c} g · G ${mp.g} g (${mp.n} giorni)`); }
     r.push("");
 
     // diario kcal: totali per giorno (le voci "totale" sono macro scritti a mano per il giorno)
@@ -8646,13 +8648,22 @@ async function esportaPerAnalisiEsterna(client, setInCorso, opz = {}) {
     if (cambiPal.length) { r.push("## Allenamenti in altra palestra o con attrezzi diversi"); r.push("Queste sedute NON sono confrontabili con le altre (macchinari, leve e tarature diversi): le differenze di carico non indicano progressione né regressione di forza."); cambiPal.forEach((x) => r.push(`- ${x.dal}: ${x.tipo}${x.nota ? " — " + x.nota : ""}`)); r.push(""); }
     if (scarichi.length) { r.push("## Settimane di scarico programmato"); scarichi.forEach((s) => r.push(`- dal ${s.dal} al ${s.al}${s.nota ? " — " + s.nota : ""}`)); r.push(""); }
     if (nlog.length) { r.push("## Note finali degli allenamenti"); nlog.forEach((x) => r.push(`- ${x.data}: ${String(x.nota || "").replace(/\s+/g, " ")}`)); r.push(""); }
+    if (bilanci.length) {
+      r.push("## Bilanci settimanali (autovalutazione della cliente: punti 1-5, voto 1-10)");
+      bilanci.forEach((b) => r.push(`- Settimana del ${b.settimana}: voto ${n(b.voto, "/10")} · punti ${JSON.stringify(b.punti || {})} · peso medio ${n(b.peso_medio, " kg")} · vita ${n(b.vita, " cm")} · passi ${n(b.passi)} · sonno ${n(b.ore_sonno, " h")}${(b.difficolta || []).length ? " · difficoltà: " + b.difficolta.join(", ") : ""}${b.difficolta_note ? " — " + String(b.difficolta_note).replace(/\s+/g, " ") : ""}${(b.rispettato || []).length ? " · più rispettato: " + b.rispettato.join(", ") : ""}${(b.rispettato_meno || []).length ? " · meno rispettato: " + b.rispettato_meno.join(", ") : ""}${b.obiettivo ? " · obiettivo: " + String(b.obiettivo).replace(/\s+/g, " ") : ""}${b.esito_precedente ? " · esito obiettivo precedente: " + b.esito_precedente : ""}${b.impegni ? " · impegni: " + String(b.impegni).replace(/\s+/g, " ") : ""}`));
+      r.push("");
+    }
+    if (acqua.length) { r.push("## Idratazione (ml registrati / obiettivo, per giorno)"); r.push(acqua.map((x) => `${x.data}: ${x.ml}${x.obiettivo_ml ? "/" + x.obiettivo_ml : ""}`).join(" | ")); r.push(""); }
+    if (lezioniSv.length) { r.push("## Lezioni in presenza (pacchetto)"); lezioniSv.forEach((l) => r.push(`- Lezione ${l.numero}: ${l.fatta ? "svolta" : "non ancora svolta"}${l.data ? " il " + l.data : ""}${l.nota ? " — " + String(l.nota).replace(/\s+/g, " ") : ""}`)); r.push(""); }
+    { const mancanti = []; if (!checkins.length) mancanti.push("check"); if (!kcal.length) mancanti.push("diario alimentare"); if (!entries.length) mancanti.push("log allenamento"); if (!nlog.length) mancanti.push("note finali degli allenamenti"); if (!feedback.length) mancanti.push("feedback soggettivo"); if (!bilanci.length) mancanti.push("bilanci settimanali"); if (!acqua.length) mancanti.push("idratazione"); if (!cicli.length) mancanti.push("ciclo mestruale");
+      if (mancanti.length) { r.push("## Sezioni non compilate dalla cliente"); r.push("Non sono valori a zero: la cliente non usa queste sezioni, quindi NON vanno considerate né come mancanza né come peggioramento. Sezioni: " + mancanti.join(", ") + "."); r.push(""); } }
     if (feedback.length) { r.push("## Feedback soggettivo"); feedback.forEach((f) => r.push(`- ${f.data}: ${(f.tags || []).join(", ")}${f.nota_libera ? " — " + f.nota_libera : ""}`)); r.push(""); }
     if (cicli.length && cons?.ciclo !== false) { r.push("## Ciclo mestruale (inizio di ogni ciclo, giorni di flusso)"); cicli.forEach((c) => r.push(`- ${c.data_inizio} (flusso ${n(c.giorni_flusso)} giorni)`)); r.push(""); }
     if (notes.length) { r.push("## Note della coach"); notes.forEach((x) => r.push(`- [${x.data}] (${x.tipo || "nota"}) ${String(x.testo || "").replace(/\s+/g, " ")}`)); r.push(""); }
     if (commenti.length) { r.push("## Commenti della coach ai check"); commenti.forEach((x) => { if (x.testo) r.push(`- [${String(x.updated_at || x.created_at || "").slice(0, 10)}] ${String(x.testo).replace(/\s+/g, " ")}`); }); r.push(""); }
     if (appunti.length && appunti[0].testo) { r.push("## Appunti condivisi coach/cliente"); r.push(String(appunti[0].testo)); r.push(""); }
     if (valBulb.length) { r.push("## Valutazioni funzionali (Bulb)"); valBulb.forEach((v) => r.push(`- ${v.data} ${v.titolo || ""}: anamnesi ${JSON.stringify(v.anamnesi || {})} · restrizioni ${JSON.stringify(v.restrizioni || [])} · da lavorare ${JSON.stringify(v.lavorare || [])}${v.note ? " · " + v.note : ""}`)); r.push(""); }
-    const chiaveSez = (t) => /^## (Check|Valutazioni estetiche)/.test(t) ? "check" : /^## (Piani alimentari|Diario alimentare)/.test(t) ? "nutrizione" : /^## (Programma di allenamento|Log allenamento|Carichi scesi|Note finali|Feedback soggettivo|Valutazioni funzionali)/.test(t) ? "allenamento" : /^## (Allenamenti in altra|Settimane di scarico)/.test(t) ? "scarichi" : /^## (Note della coach|Commenti della coach|Appunti condivisi)/.test(t) ? "commenti" : /^## Ciclo/.test(t) ? "ciclo" : "base";
+    const chiaveSez = (t) => /^## (Check|Valutazioni estetiche|Bilanci settimanali)/.test(t) ? "check" : /^## (Piani alimentari|Diario alimentare|Idratazione)/.test(t) ? "nutrizione" : /^## (Programma di allenamento|Log allenamento|Carichi scesi|Note finali|Feedback soggettivo|Valutazioni funzionali|Lezioni in presenza)/.test(t) ? "allenamento" : /^## (Allenamenti in altra|Settimane di scarico)/.test(t) ? "scarichi" : /^## (Note della coach|Commenti della coach|Appunti condivisi)/.test(t) ? "commenti" : /^## Ciclo/.test(t) ? "ciclo" : "base";
     const attive = opz.sezioni || null;
     let chiave = "base";
     let righe = r.filter((riga) => { if (riga.startsWith("## ")) chiave = chiaveSez(riga); return !attive || chiave === "base" || attive.includes(chiave); });
@@ -11186,13 +11197,15 @@ function TrendClientiCoach({ clients, onSelect }) {
         const dati = await leggiTutto(() => supabase.from("training_entries").select("client_id, data, kg, exercise_id").gte("data", da).order("data").order("id"));
         const altrove = new Set();
         try { const { data: cpa } = await supabase.from("cambi_palestra").select("client_id, dal").gte("dal", da); (cpa || []).forEach((x) => altrove.add(`${x.client_id}|${x.dal}`)); } catch (e) { /* senza tabella */ }
+        const scar = {};
+        try { const { data: sc } = await supabase.from("scarichi").select("client_id, dal, al").gte("al", da); (sc || []).forEach((x) => { (scar[x.client_id] = scar[x.client_id] || []).push(x); }); } catch (e) { /* senza tabella */ }
         const per = {};
-        dati.forEach((r) => { const kg = Number(r.kg); if (!r.client_id || !r.data || altrove.has(`${r.client_id}|${r.data}`)) return; (per[r.client_id] = per[r.client_id] || []).push({ d: r.data, kg, ex: r.exercise_id }); });
+        dati.forEach((r) => { const kg = Number(r.kg); if (!r.client_id || !r.data || altrove.has(`${r.client_id}|${r.data}`)) return; const inScarico = (scar[r.client_id] || []).some((s) => r.data >= s.dal && r.data <= (s.al || s.dal)); (per[r.client_id] = per[r.client_id] || []).push({ d: r.data, kg, ex: r.exercise_id, sc: inScarico }); });
         const lim = addGiorni(oggi, -28);
         const lista = clients.filter((c) => !c.gruppo_id).map((c) => {
           const e = per[c.id] || [];
           const rec = {}, prev = {};
-          e.forEach((x) => { if (!(x.kg > 0) || !x.ex) return; const t = x.d > lim ? rec : prev; t[x.ex] = Math.max(t[x.ex] || 0, x.kg); });
+          e.forEach((x) => { if (!(x.kg > 0) || !x.ex || x.sc) return; const t = x.d > lim ? rec : prev; t[x.ex] = Math.max(t[x.ex] || 0, x.kg); });
           const comuni = Object.keys(rec).filter((k) => prev[k]);
           const pct = comuni.length >= 2 ? comuni.reduce((a, k) => a + (rec[k] / prev[k] - 1), 0) / comuni.length * 100 : null;
           // allenamenti (giorni distinti) per settimana, ultime 8 settimane
@@ -12298,10 +12311,28 @@ async function esportaStoricoCompletoCliente(clientId, avanzamento = () => {}, o
   foglio("Progressi carichi", ["Esercizio", "N. sessioni", "Prima sessione", "Kg prima (max serie)", "Ultima sessione", "Kg ultima (max serie)", "Kg massimo", "Variazione (kg)", "Variazione (%)"], righeCar, [34, 11, 14, 14, 14, 14, 12, 12, 12]);
 
   // 6. Altri storici
+  const qx = async (t, ord) => { try { return await q(t, ord); } catch (e) { return []; } };
+  const [kcalVoci, bilanciX, acquaX, nlogX, scarichiX, cambiX, cicloX, valEstX, caloX] = await Promise.all([
+    qx("kcal_voci", "data"), qx("bilanci_avanzati", "settimana"), qx("acqua_giorni", "data"), qx("note_allenamento", "data"),
+    qx("scarichi", "dal"), qx("cambi_palestra", "dal"), qx("ciclo_mestruale", "data_inizio"), qx("valutazione_estetica", "data_check"), qx("carichi_calo_log", "data"),
+  ]);
+  if (kcalVoci.length) {
+    const g = {}; kcalVoci.forEach((v) => { const x = (g[v.data] = g[v.data] || { k: 0, p: 0, c: 0, g: 0, n: 0 }); x.k += Number(v.kcal) || 0; x.p += Number(v.proteine) || 0; x.c += Number(v.carboidrati) || 0; x.g += Number(v.grassi) || 0; x.n += 1; });
+    foglio("Diario alimentare", ["Data", "Kcal", "Proteine (g)", "Carboidrati (g)", "Grassi (g)", "N. voci"], Object.keys(g).sort().map((d0) => [dt(d0), Math.round(g[d0].k), Math.round(g[d0].p), Math.round(g[d0].c), Math.round(g[d0].g), g[d0].n]), [12, 10, 12, 14, 12, 10]);
+  }
+  if (bilanciX.length) foglio("Bilanci settimanali", ["Settimana", "Voto", "Piano", "Allenamenti", "Cardio", "Prestazioni", "Sonno", "Energia", "Fame", "Stress", "Dolori", "Digestione", "Peso medio", "Vita", "Passi", "Ore sonno", "Difficoltà", "Obiettivo", "Esito prec.", "Impegni"],
+    bilanciX.map((b) => [dt(b.settimana), num(b.voto), num(b.punti?.piano), num(b.punti?.allenamenti), num(b.punti?.cardio), num(b.punti?.prestazioni), num(b.punti?.sonno), num(b.punti?.energia), num(b.punti?.fame), num(b.punti?.stress), num(b.punti?.dolori), num(b.punti?.digestione), num(b.peso_medio), num(b.vita), num(b.passi), num(b.ore_sonno), [...(b.difficolta || []), b.difficolta_note || ""].filter(Boolean).join(", "), b.obiettivo || "", b.esito_precedente || "", b.impegni || ""]), [12, 7, 8, 11, 8, 11, 8, 8, 8, 8, 8, 10, 11, 8, 8, 9, 34, 34, 12, 34]);
+  if (acquaX.length) foglio("Idratazione", ["Data", "ml", "Obiettivo ml"], acquaX.map((x) => [dt(x.data), num(x.ml), num(x.obiettivo_ml)]), [12, 10, 12]);
+  if (nlogX.length) foglio("Note allenamento", ["Data", "Nota della cliente", "Risposta di Morgana"], nlogX.map((x) => [dt(x.data), x.nota || "", x.risposta_coach || ""]), [12, 70, 60]);
+  if (valEstX.length) foglio("Valutazioni estetiche", ["Data check", "Voti", "Giudizio per zona"], valEstX.map((x) => [dt(x.data_check), JSON.stringify(x.voti || {}), JSON.stringify(x.giudizio || {})]), [12, 60, 60]);
+  if (cicloX.length) foglio("Ciclo", ["Inizio", "Giorni di flusso"], cicloX.map((x) => [dt(x.data_inizio), num(x.giorni_flusso)]), [12, 16]);
+  if (scarichiX.length) foglio("Scarichi", ["Dal", "Al", "Nota"], scarichiX.map((x) => [dt(x.dal), dt(x.al), x.nota || ""]), [12, 12, 50]);
+  if (cambiX.length) foglio("Altra palestra", ["Giorno", "Tipo", "Nota"], cambiX.map((x) => [dt(x.dal), x.tipo || "", x.nota || ""]), [12, 20, 50]);
+  if (caloX.length) foglio("Carichi in calo", ["Data", "Esercizio", "Kg prima", "Kg oggi", "Motivo"], caloX.map((x) => [dt(x.data), x.esercizio || "", num(x.kg_prima), num(x.kg_oggi), x.motivo || ""]), [12, 34, 10, 10, 40]);
   if (lezioni.length) foglio("Lezioni", ["N.", "Fatta", "Data", "Ora", "Nota"], lezioni.map((l) => [l.numero, l.fatta ? "sì" : "no", dt(l.data), l.ora || "", l.nota || ""]), [8, 8, 12, 8, 50]);
   if (pagamenti.length) foglio("Pagamenti", ["Data", "Tipo", "Importo (€)", "Metodo", "Stato", "Saldato (€)", "Note"], pagamenti.map((p) => [dt(p.data_pagamento), p.tipo_piano || "", num(p.importo), p.metodo_pagamento || "", p.stato || "", num(p.importo_saldato), p.note || ""]), [12, 24, 12, 14, 12, 12, 40]);
   if (note.length) foglio("Note", ["Data", "Tipo", "Testo"], note.map((n) => [dt(n.data), n.tipo || "", n.testo || ""]), [12, 14, 90]);
-  if (nutrizione.length) foglio("Nutrizione", ["Data", "Kcal", "Proteine (g)", "Carboidrati (g)", "Grassi (g)"], nutrizione.map((n) => [dt(n.data_aggiornamento), num(n.kcal), num(n.proteine_g), num(n.carboidrati_g), num(n.grassi_g)]), [12, 10, 12, 14, 12]);
+  if (nutrizione.length) foglio("Nutrizione", ["Dal", "Al", "Kcal al giorno", "Proteine (g)", "Carboidrati (g)", "Grassi (g)"], nutrizione.map((n) => [dt(n.data_inizio || n.data_aggiornamento), n.data_fine ? dt(n.data_fine) : "", num(n.kcal), num(n.proteine_g), num(n.carboidrati_g), num(n.grassi_g)]), [12, 12, 14, 12, 14, 12]);
   if (feedback.length) foglio("Feedback", ["Data", "Tag", "Nota"], feedback.map((f) => [dt(f.data), (f.tags || []).join(", "), f.nota_libera || ""]), [12, 30, 70]);
   if (schedeVecchie.length) {
     const righeV = [];
