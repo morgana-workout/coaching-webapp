@@ -889,12 +889,12 @@ function RiepilogoSettimana({ client }) {
 
 /* Tema natalizio lato cliente: attivo solo a dicembre. Neve leggera (si ferma se la cliente ha ridotto le animazioni), ghirlanda sottile, tocco di rosso. */
 function NeveNatale() {
-  const fiocchi = Array.from({ length: 26 }).map((_, i) => ({ sx: 2 + ((i * 37) % 95), dim: 14 + ((i * 5) % 12), dur: 11 + ((i * 3) % 9), rit: -((i * 2.3) % 14), op: 0.8 + ((i * 7) % 3) * 0.1, tondo: i % 2 === 1 }));
+  const fiocchi = Array.from({ length: 16 }).map((_, i) => ({ sx: 2 + ((i * 37) % 95), dim: 14 + ((i * 5) % 12), dur: 22 + ((i * 3) % 12), rit: -((i * 2.9) % 30), op: 0.8 + ((i * 7) % 3) * 0.1, tondo: i % 2 === 1 }));
   return (
     <div aria-hidden="true" className="neve-natale" style={{ position: "fixed", inset: 0, pointerEvents: "none", overflow: "hidden", zIndex: 50 }}>
       <style>{"@keyframes neveGiu{0%{transform:translate3d(0,-8vh,0)}50%{transform:translate3d(14px,50vh,0)}100%{transform:translate3d(-6px,108vh,0)}}"}</style>
       {fiocchi.map((f, i) => f.tondo ? (
-        <span key={i} style={{ position: "absolute", top: 0, left: `${f.sx}%`, width: f.dim * 0.55, height: f.dim * 0.55, borderRadius: "50%", background: "#ffffff", boxShadow: "0 0 0 1px #9CC8EE, 0 0 6px 1px #6FA8DC", opacity: f.op, animation: `neveGiu ${f.dur}s linear ${f.rit}s infinite` }} />
+        <span key={i} style={{ position: "absolute", top: 0, left: `${f.sx}%`, width: f.dim * 0.55, height: f.dim * 0.55, borderRadius: "50%", background: "#ffffff", boxShadow: "0 0 0 1.5px #8DBDE8", opacity: f.op, animation: `neveGiu ${f.dur}s linear ${f.rit}s infinite` }} />
       ) : (
         <span key={i} style={{ position: "absolute", top: 0, left: `${f.sx}%`, fontSize: f.dim, lineHeight: 1, color: "#4F94D4", opacity: f.op, animation: `neveGiu ${f.dur}s linear ${f.rit}s infinite` }}>{"\u2744\uFE0E"}</span>
       ))}
@@ -964,10 +964,12 @@ function ClientHome({ client, onAggiornato, menu = [], onApri, lezioneProssima =
           const giornoAv = oggiAv === "2026-11-30" ? 0 : parseInt(oggiAv.slice(8, 10), 10);
           return (
             <a href="https://morganaworkout.com/avvento/" target="_blank" rel="noopener noreferrer" aria-label={`Apri il calendario dell’avvento, giorno ${giornoAv}`}
-              className="flex-shrink-0 w-[52px] h-[56px] rounded-xl relative flex flex-col items-center justify-center" style={{ background: "#B3262E", boxShadow: "0 2px 0 #7d1a20, inset 0 0 0 3px #B3262E, inset 0 0 0 4.5px rgba(255,255,255,0.85)" }}>
-              <span className="text-[22px] font-bold leading-none" style={{ color: "#ffffff" }}>{giornoAv}</span>
-              <span className="text-[8px] leading-none mt-1 tracking-wide" style={{ color: "#ffffff" }}>AVVENTO</span>
-              <span aria-hidden="true" className="absolute rounded-full" style={{ width: 5, height: 5, background: "#F2C94C", right: 7, top: "50%", marginTop: -2.5 }} />
+              className="flex-shrink-0 w-[46px] h-[60px] rounded-md relative flex flex-col items-center" style={{ background: "linear-gradient(90deg,#9E1F27 0%,#C72F38 30%,#D8404A 50%,#C72F38 70%,#9E1F27 100%)", boxShadow: "0 2px 0 #6e1219, inset 0 0 0 2px #8A1920" }}>
+              <span aria-hidden="true" className="flex flex-col gap-[2px] mt-[6px]">
+                {[0, 1, 2].map((k) => <span key={k} style={{ display: "block", width: 22, height: 2, borderRadius: 1, background: "#6e1219" }} />)}
+              </span>
+              <span className="mt-[5px] rounded-[2px] flex items-center justify-center text-[15px] font-bold leading-none" style={{ width: 26, height: 20, background: "#ffffff", color: "#8A1920" }}>{giornoAv}</span>
+              <span className="text-[7px] leading-none mt-[4px] tracking-wide" style={{ color: "#ffffff" }}>AVVENTO</span>
             </a>
           );
         })()}
