@@ -2764,6 +2764,52 @@ function CardProgressi({ dati, opzioni }) {
   );
 }
 
+/* Progressi: kcal e macros del piano nel tempo, sullo stesso grafico della misura scelta (peso, misure) */
+function AlimentazioneAndamento({ clientId, dati, metrica, etichetta }) {
+  const [piani, setPiani] = useState(null);
+  const [campo, setCampo] = useState("kcal");
+  useEffect(() => {
+    supabase.from("nutrition_plans").select("*").eq("client_id", clientId).order("data_inizio", { ascending: true, nullsFirst: false }).then(({ data }) => setPiani(data || []), () => setPiani([]));
+  }, [clientId]);
+  if (!piani || !piani.length || !dati.length) return null;
+  const ord = pianiOrdinati(piani);
+  if (!ord.length) return null;
+  const oggi = formatDataLocale(new Date());
+  const primoPiano = ord[0].data_inizio || ord[0].data_aggiornamento;
+  const da = [dati[0].data_check, primoPiano].filter(Boolean).sort()[0];
+  if (da > oggi) return null;
+  const misure = {}; dati.forEach((c) => { const v = Number(c[metrica]); if (c.data_check && c[metrica] != null && !isNaN(v)) misure[c.data_check] = v; });
+  const serie = giorniDelPeriodo(da, oggi).map((g) => { const r = pianoDelGiorno(ord, g); const v = r ? Number(r[campo]) : null; return { data: g, piano: v == null || isNaN(v) ? null : v, misura: misure[g] ?? null }; });
+  const media = mediaPiani(piani, da, oggi);
+  const campi = [["kcal", "Kcal"], ["proteine_g", "Proteine"], ["carboidrati_g", "Carboidrati"], ["grassi_g", "Grassi"]];
+  const nomeCampo = campi.find((x) => x[0] === campo)[1];
+  const fmtD = (d) => d.split("-").reverse().slice(0, 2).join("/");
+  return (
+    <Card className="p-4 space-y-3">
+      <p className="text-xs uppercase tracking-wide text-slate-500 font-medium">Alimentazione e andamento</p>
+      <div className="flex gap-1.5 flex-wrap">
+        {campi.map(([k, l]) => <button key={k} onClick={() => setCampo(k)} className={`px-2.5 py-1 rounded-full text-xs font-medium ${campo === k ? "bg-slate-800 text-white" : "bg-slate-100 text-slate-500"}`}>{l}</button>)}
+      </div>
+      <div className="flex gap-3 text-[11px] text-slate-600">
+        <span><i className="inline-block w-2 h-2 rounded-full mr-1" style={{ background: "#27466D" }} />{nomeCampo} del piano</span>
+        <span><i className="inline-block w-2 h-2 rounded-full bg-sky-500 mr-1" />{etichetta}</span>
+      </div>
+      <ResponsiveContainer width="100%" height={220}>
+        <LineChart data={serie}>
+          <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+          <XAxis dataKey="data" tickFormatter={fmtD} tick={{ fontSize: 10, fill: "#64748b" }} minTickGap={28} />
+          <YAxis yAxisId="a" tick={{ fontSize: 10, fill: "#27466D" }} width={38} domain={["dataMin - 10", "dataMax + 10"]} />
+          <YAxis yAxisId="b" orientation="right" tick={{ fontSize: 10, fill: "#0ea5e9" }} width={34} domain={["auto", "auto"]} />
+          <Tooltip labelFormatter={(d) => d.split("-").reverse().join("/")} />
+          <Line yAxisId="a" type="stepAfter" dataKey="piano" name={nomeCampo} stroke="#27466D" strokeWidth={2} dot={false} connectNulls={false} />
+          <Line yAxisId="b" type="monotone" dataKey="misura" name={etichetta} stroke="#0ea5e9" strokeWidth={3} dot={{ r: 4 }} connectNulls />
+        </LineChart>
+      </ResponsiveContainer>
+      {media && <p className="text-xs text-slate-600">Media giornaliera del piano fino a oggi: <b>{media.kcal} kcal</b> · P {media.p} g · C {media.c} g · G {media.g} g ({media.n} giorni)</p>}
+    </Card>
+  );
+}
+
 function ClientProgress({ checkins, altezza, sesso, eta, obiettivo, obiettivoDal, titolo = "I tuoi progressi", clientId, isAdmin = false }) {
   const [metrica, setMetrica] = useState("peso_kg");
   const opzioni = getCampiMisura(sesso).map((c) => ({ key: c.key, label: c.label }));
@@ -2808,6 +2854,8 @@ function ClientProgress({ checkins, altezza, sesso, eta, obiettivo, obiettivoDal
         </ResponsiveContainer>
       </Card>
 
+      {clientId && <AlimentazioneAndamento clientId={clientId} dati={dati} metrica={metrica} etichetta={opzioni.find((o) => o.key === metrica)?.label || metrica} />}
+
       {!isAdmin && <CardProgressi dati={dati} opzioni={opzioni} />}
 
       {!isAdmin && <CommentiCheckCliente checkins={checkins} />}
@@ -2842,9 +2890,35 @@ function formattaPeriodo(r) {
   return fine ? `${ini} → ${fine}` : `dal ${ini}`;
 }
 
+/* Medie giornaliere dei cicli alimentari. Per ogni giorno vale il ciclo iniziato per ultimo che lo copre. */
+function pianiOrdinati(lista) {
+  const k = (r) => r.data_inizio || r.data_aggiornamento || "";
+  return (lista || []).filter((r) => r.kcal != null && k(r)).sort((a, b) => k(a).localeCompare(k(b)) || (a.created_at || "").localeCompare(b.created_at || ""));
+}
+function pianoDelGiorno(ord, g) {
+  let r = null;
+  for (const p of ord) { const i = p.data_inizio || p.data_aggiornamento; if (i <= g && (!p.data_fine || p.data_fine >= g)) r = p; }
+  return r;
+}
+function giorniDelPeriodo(da, a) {
+  const out = []; const d = new Date(da + "T12:00:00"); const f = new Date(a + "T12:00:00");
+  for (let n = 0; d <= f && n < 800; n++) { out.push(formatDataLocale(d)); d.setDate(d.getDate() + 1); }
+  return out;
+}
+function mediaPiani(lista, da, a) {
+  const ord = pianiOrdinati(lista); let n = 0; const t = { kcal: 0, p: 0, c: 0, g: 0 };
+  giorniDelPeriodo(da, a).forEach((g) => { const r = pianoDelGiorno(ord, g); if (!r) return; n++; t.kcal += Number(r.kcal) || 0; t.p += Number(r.proteine_g) || 0; t.c += Number(r.carboidrati_g) || 0; t.g += Number(r.grassi_g) || 0; });
+  return n ? { n, kcal: Math.round(t.kcal / n), p: Math.round(t.p / n), c: Math.round(t.c / n), g: Math.round(t.g / n) } : null;
+}
+function orizzontePiani(lista) { // ultimo giorno da considerare nelle medie: oggi o la fine dell'ultimo ciclo
+  const oggi = formatDataLocale(new Date());
+  return pianiOrdinati(lista).reduce((m, r) => { const x = r.data_fine || r.data_inizio || r.data_aggiornamento; return x > m ? x : m; }, oggi);
+}
+
 function StoricoNutrizione({ storico, isAdmin, onModifica, onElimina }) {
   const [vista, setVista] = useState("aggiornamenti");
   const [grafico, setGrafico] = useState("macro");
+  const [periodo, setPeriodo] = useState(null); // { da, a } scelti per la media
   const conKcal = (storico || []).filter((r) => r.kcal != null && r.data_aggiornamento);
   if (conKcal.length === 0) return null;
   const dataCiclo = (r) => r.data_inizio || r.data_aggiornamento;
@@ -2861,16 +2935,21 @@ function StoricoNutrizione({ storico, isAdmin, onModifica, onElimina }) {
   }));
 
   const perMese = (() => {
-    const map = {};
-    conKcal.forEach((r) => {
-      const mese = r.data_aggiornamento.slice(0, 7);
-      if (!map[mese]) map[mese] = { mese, somma: 0, conteggio: 0 };
-      map[mese].somma += Number(r.kcal);
-      map[mese].conteggio += 1;
-    });
-    return Object.values(map).sort((a, b) => b.mese.localeCompare(a.mese))
-      .map((m) => ({ ...m, media: Math.round(m.somma / m.conteggio) }));
+    const ord = pianiOrdinati(conKcal); if (!ord.length) return [];
+    const ini = (ord[0].data_inizio || ord[0].data_aggiornamento); const fineT = orizzontePiani(conKcal);
+    const out = []; const c = new Date(ini.slice(0, 7) + "-01T12:00:00");
+    while (formatDataLocale(c).slice(0, 7) <= fineT.slice(0, 7) && out.length < 60) {
+      const m = formatDataLocale(c).slice(0, 7);
+      const ultimo = formatDataLocale(new Date(c.getFullYear(), c.getMonth() + 1, 0, 12));
+      const media = mediaPiani(conKcal, m + "-01", ultimo < fineT ? ultimo : fineT);
+      if (media) out.push({ mese: m, ...media });
+      c.setMonth(c.getMonth() + 1);
+    }
+    return out.reverse();
   })();
+  const iniDef = dataCiclo(ordinati[0]); const fineDef = orizzontePiani(conKcal);
+  const per = periodo || { da: iniDef, a: fineDef };
+  const mediaPer = per.da && per.a && per.da <= per.a ? mediaPiani(conKcal, per.da, per.a) : null;
 
   const datiGrafico = conKcal.map((r) => ({
     data: r.data_aggiornamento.split("-").reverse().slice(0, 2).join("/"),
@@ -2891,6 +2970,16 @@ function StoricoNutrizione({ storico, isAdmin, onModifica, onElimina }) {
           <button onClick={() => setVista("aggiornamenti")} className={`px-2.5 py-1 rounded-full text-xs font-medium ${vista === "aggiornamenti" ? "bg-slate-800 text-white" : "bg-slate-100 text-slate-500"}`}>Settimanale</button>
           <button onClick={() => setVista("mensile")} className={`px-2.5 py-1 rounded-full text-xs font-medium ${vista === "mensile" ? "bg-slate-800 text-white" : "bg-slate-100 text-slate-500"}`}>Mensile</button>
         </div>
+      </div>
+      <div className="bg-slate-50 rounded-xl px-3 py-2.5 space-y-2">
+        <p className="text-xs font-semibold text-slate-700">Media giornaliera del periodo</p>
+        <div className="grid grid-cols-2 gap-2">
+          <InputData value={per.da} onChange={(e) => setPeriodo({ ...per, da: e.target.value })} />
+          <InputData value={per.a} onChange={(e) => setPeriodo({ ...per, a: e.target.value })} />
+        </div>
+        {mediaPer
+          ? <p className="text-xs text-slate-700"><b>{mediaPer.kcal} kcal</b> · Proteine {mediaPer.p} g · Carboidrati {mediaPer.c} g · Grassi {mediaPer.g} g <span className="text-slate-400">({mediaPer.n} giorni con piano)</span></p>
+          : <p className="text-xs text-slate-400">Nessun ciclo in questo periodo.</p>}
       </div>
       {grafico === "macro" && datiMacro.length > 1 && (
         <>
@@ -2943,7 +3032,7 @@ function StoricoNutrizione({ storico, isAdmin, onModifica, onElimina }) {
                 <Riga onClick={isAdmin ? () => onModifica?.(r) : undefined}
                   className={`w-full flex justify-between items-center text-sm border-b border-slate-100 pb-1.5 ${isAdmin ? "text-left hover:bg-slate-50 rounded px-1 -mx-1" : ""}`}>
                   <span className="text-slate-500">{formattaPeriodo(r)}</span>
-                  <span className="text-slate-700 font-medium">{r.kcal} kcal</span>
+                  <span className="text-slate-700 font-medium">{r.kcal} kcal/die</span>
                   {(() => {
                     const i = ordinati.findIndex((x) => x.id === r.id); const pr = i > 0 ? ordinati[i - 1] : null;
                     return <span className="text-slate-500 text-xs text-right">P{r.proteine_g ?? "—"}<Freccia d={pr ? delta(num(r.proteine_g), num(pr.proteine_g)) : null} /> C{r.carboidrati_g ?? "—"}<Freccia d={pr ? delta(num(r.carboidrati_g), num(pr.carboidrati_g)) : null} /> G{r.grassi_g ?? "—"}<Freccia d={pr ? delta(num(r.grassi_g), num(pr.grassi_g)) : null} /></span>;
@@ -2959,8 +3048,8 @@ function StoricoNutrizione({ storico, isAdmin, onModifica, onElimina }) {
           {perMese.map((m) => (
             <li key={m.mese} className="flex justify-between items-center text-sm border-b border-slate-100 pb-1.5">
               <span className="text-slate-500 capitalize">{new Date(m.mese + "-02").toLocaleDateString("it-IT", { month: "long", year: "numeric" })}</span>
-              <span className="text-slate-700 font-medium">{m.media} kcal medie</span>
-              <span className="text-slate-400 text-xs">{m.conteggio} aggiornament{m.conteggio === 1 ? "o" : "i"}</span>
+              <span className="text-slate-700 font-medium">{m.kcal} kcal medie</span>
+              <span className="text-slate-500 text-xs text-right">P{m.p} C{m.c} G{m.g} · {m.n} gg</span>
             </li>
           ))}
         </ul>
@@ -5896,17 +5985,21 @@ function ImportaNutrizioneCSV({ clientId, onFatto }) {
         if (cicli.length === 0) { setMsg("Non trovo righe con le kcal."); setLavoro(false); return; }
         // Date: se non indicate, il primo ciclo parte oggi e ogni ciclo successivo parte il lunedì dopo.
         let prec = null;
-        cicli.forEach((c) => { c.start = c.ini || (prec ? prossimoLunedi(prec) : formatDataLocale(new Date())); prec = c.start; });
+        // senza date, il primo ciclo parte da oggi se è lunedì, altrimenti dal lunedì successivo: niente cicli di un solo giorno
+        const primoLunedi = () => { const o = new Date(); o.setHours(0, 0, 0, 0); return o.getDay() === 1 ? formatDataLocale(o) : prossimoLunedi(formatDataLocale(o)); };
+        cicli.forEach((c) => { c.start = c.ini || (prec ? prossimoLunedi(prec) : primoLunedi()); prec = c.start; });
         cicli.forEach((c, i) => { c.end = c.fin || (cicli[i + 1] ? addGiorni(cicli[i + 1].start, -1) : null); });
         const nuovi = cicli.map((c) => ({ client_id: clientId, data_aggiornamento: c.start, data_inizio: c.start, data_fine: c.end, kcal: Math.round(c.tot.kcal), proteine_g: c.tot.proteine_g, carboidrati_g: c.tot.carboidrati_g, grassi_g: c.tot.grassi_g, note: c.nota, pasti: c.pasti.length ? c.pasti : null }));
         const fd = (d) => d.split("-").reverse().slice(0, 2).join("/");
-        if (!await confermaApp(`Importo ${nuovi.length} cicli alimentari, dal ${fd(cicli[0].start)} al ${fd(cicli[cicli.length - 1].start)} (un ciclo nuovo ogni lunedì se non hai indicato le date)?`)) { setLavoro(false); return; }
-        const { count: giaPresenti } = await supabase.from("nutrition_plans").select("id", { count: "exact", head: true }).eq("client_id", clientId);
-        if (giaPresenti > 0 && await confermaApp(`Questa cliente ha già ${giaPresenti} cicli salvati. Conferma = li elimino e metto solo quelli nuovi. Annulla = li tengo e aggiungo i nuovi (rischi di averli doppi).`)) {
-          await supabase.from("nutrition_plans").delete().eq("client_id", clientId);
-        }
-        const { error } = await supabase.from("nutrition_plans").insert(nuovi);
-        setMsg(error ? "Errore nell’importazione: " + error.message : `Importati ${nuovi.length} cicli alimentari ✓`);
+        if (!await confermaApp(`Aggiungo ${nuovi.length} cicli alimentari, dal ${fd(cicli[0].start)} al ${fd(cicli[cicli.length - 1].start)}? Lo storico già salvato resta com'è.`)) { setLavoro(false); return; }
+        // lo storico resta sempre come traccia: i cicli già salvati non si toccano, si aggiungono solo quelli nuovi
+        const { data: esistenti } = await supabase.from("nutrition_plans").select("data_inizio, data_fine, kcal").eq("client_id", clientId);
+        const chiaveC = (x) => `${x.data_inizio}|${x.data_fine || ""}|${Math.round(Number(x.kcal))}`;
+        const giaChiavi = new Set((esistenti || []).map(chiaveC));
+        const daInserire = nuovi.filter((x) => !giaChiavi.has(chiaveC(x)));
+        if (daInserire.length === 0) { setMsg("Questi cicli sono già nello storico: non ho aggiunto nulla."); setLavoro(false); return; }
+        const { error } = await supabase.from("nutrition_plans").insert(daInserire);
+        setMsg(error ? "Errore nell’importazione: " + error.message : `Importati ${daInserire.length} cicli alimentari ✓${daInserire.length < nuovi.length ? ` (${nuovi.length - daInserire.length} erano già nello storico)` : ""} Lo storico precedente è rimasto com'era.`);
         if (!error) onFatto?.();
       } else setMsg("Non riconosco il file: serve una colonna “kcal” (cicli) oppure “nome” + “kcal” (alimenti).");
     } catch (e) { setMsg("Non è stato possibile leggere il file."); }
@@ -5915,7 +6008,7 @@ function ImportaNutrizioneCSV({ clientId, onFatto }) {
   return (
     <Card className="p-4 space-y-2">
       <p className="text-sm font-medium text-slate-700">Importa da file CSV</p>
-      <p className="text-[11px] text-slate-400">Cicli alimentari (colonne: settimana, inizio, fine, pasto, kcal, proteine, carboidrati, grassi, note; le date sono facoltative e se mancano ogni ciclo parte il lunedì dopo) oppure lista alimenti della cliente (nome, marca, unita, nome_pezzo, per, kcal, proteine, carboidrati, grassi, quantita_abituale). Capisco da sola quale dei due è.</p>
+      <p className="text-[11px] text-slate-400">Cicli alimentari (colonne: settimana, inizio, fine, pasto, kcal, proteine, carboidrati, grassi, note; le date sono facoltative: se mancano il primo ciclo parte dal prossimo lunedì e ogni ciclo successivo il lunedì dopo) oppure lista alimenti della cliente (nome, marca, unita, nome_pezzo, per, kcal, proteine, carboidrati, grassi, quantita_abituale). Capisco da sola quale dei due è.</p>
       <label className="block w-full text-center border border-slate-200 bg-white text-slate-600 text-xs font-medium rounded-lg py-2 cursor-pointer">
         {lavoro ? "Importo..." : <><Ic n="download"/> Scegli file CSV</>}
         <input type="file" accept=".csv,text/csv" className="hidden" onChange={(e) => { if (e.target.files[0]) importa(e.target.files[0]); e.target.value = ""; }} />
@@ -9133,15 +9226,6 @@ function AdminClientDetail({ clientId, onBack, onChanged }) {
               if (nutrizioneModifica?.id === r.id) setNutrizioneModifica(null);
               carica();
             }} />
-          {nutrizioneStorico.length > 0 && (
-            <button onClick={async () => {
-              if (!await confermaApp(`Eliminare TUTTO lo storico nutrizione di questa cliente (${nutrizioneStorico.length} cicli)? Non si può annullare.`)) return;
-              const { error } = await supabase.from("nutrition_plans").delete().eq("client_id", clientId);
-              if (error) { alert("Non è stato possibile eliminarlo."); return; }
-              setNutrizioneModifica(null);
-              carica();
-            }} className="w-full border border-slate-200 bg-slate-100 text-slate-800 text-xs font-medium rounded-lg py-2"><Ic n="trash"/> Elimina tutto lo storico nutrizione</button>
-          )}
         </div>
           } />
       )}

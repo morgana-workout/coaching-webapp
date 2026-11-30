@@ -77,16 +77,17 @@ function calcola(client, d) {
   // ALIMENTAZIONE: giorni di diario compilati (obiettivo 70% dei giorni) 50% + proteine vs piano 50%
   if (kcalOn) {
     const perGiorno = (r) => { const m = {}; d.kc.filter((x) => dentro(x.data, r)).forEach((x) => { m[x.data] = (m[x.data] || 0) + (Number(x.proteine) || 0); }); return m; };
+    const perGiornoK = (r) => { const m = {}; d.kc.filter((x) => dentro(x.data, r)).forEach((x) => { m[x.data] = (m[x.data] || 0) + (Number(x.kcal) || 0); }); return m; };
     const sc = (r) => {
       const m = perGiorno(r), n = Object.keys(m).length;
       if (!n) return null;
       const dia = clamp((n / 30 / 0.7) * 100);
       const pr = d.piano && Number(d.piano.proteine_g) ? clamp((media(Object.values(m)) / Number(d.piano.proteine_g)) * 100) : null;
-      return { v: pr === null ? dia : dia * 0.5 + pr * 0.5, n, pr: media(Object.values(m)) };
+      return { v: pr === null ? dia : dia * 0.5 + pr * 0.5, n, pr: media(Object.values(m)), kc: media(Object.values(perGiornoK(r))) };
     };
     const a = sc(rangeCorr), b = sc(rangePrec);
-    if (a) aree.push({ k: "Aderenza nutrizionale", v: Math.round(a.v), p: b ? Math.round(b.v) : null, nota: "registrazione dieta " + a.n + "/30 gg" + (d.piano && Number(d.piano.proteine_g) ? " · apporto proteico " + Math.round(a.pr) + " g/die (target " + d.piano.proteine_g + ")" : "") });
-    else aree.push({ k: "Aderenza nutrizionale", v: 0, p: null, nota: "nessuna registrazione dieta" });
+    if (a) aree.push({ k: "Aderenza nutrizionale", v: Math.round(a.v), p: b ? Math.round(b.v) : null, nota: "registrazione dieta " + a.n + "/30 gg" + (d.piano && Number(d.piano.proteine_g) ? " · apporto proteico " + Math.round(a.pr) + " g/die (target " + d.piano.proteine_g + ")" : "") + (a.kc ? " · energia " + Math.round(a.kc) + " kcal/die" + (d.piano && Number(d.piano.kcal) ? " (piano " + d.piano.kcal + ")" : "") : "") });
+    else aree.push({ k: "Aderenza nutrizionale", v: 0, p: null, nota: "nessuna registrazione dieta" + (d.piano && Number(d.piano.kcal) ? " · piano in corso " + d.piano.kcal + " kcal (P" + (d.piano.proteine_g ?? "—") + " C" + (d.piano.carboidrati_g ?? "—") + " G" + (d.piano.grassi_g ?? "—") + ")" : "") });
   }
 
   // PUNTUALITÀ CHECK: ≤30 gg dall'ultimo = 100, 45 gg o più = 0
@@ -236,12 +237,16 @@ export default function AndamentoCliente({ client, checkins }) {
       try {
         const da = giorniFa(60);
         const tr = await leggi(() => supabase.from("training_entries").select("exercise_id, data, kg").eq("client_id", client.id).gte("data", da).order("id"));
-        const kc = await leggi(() => supabase.from("kcal_voci").select("data, proteine").eq("client_id", client.id).gte("data", da).order("created_at"));
+        const kc = await leggi(() => supabase.from("kcal_voci").select("data, proteine, kcal").eq("client_id", client.id).gte("data", da).order("created_at"));
         const { data: bil } = await supabase.from("bilanci_avanzati").select("settimana, voto, punti, peso_medio, passi, ore_sonno").eq("client_id", client.id).gte("settimana", da);
         const { data: ci } = await supabase.from("ciclo_mestruale").select("data_inizio").eq("client_id", client.id);
         const { data: im } = await supabase.from("ciclo_impostazioni").select("attivo").eq("client_id", client.id).maybeSingle();
         const { data: an } = await supabase.from("analisi_cibo_impostazioni").select("fase").eq("client_id", client.id).maybeSingle();
-        const { data: pi } = await supabase.from("nutrition_plans").select("*").eq("client_id", client.id).order("data_aggiornamento", { ascending: false }).limit(1).maybeSingle();
+        const { data: tuttiPiani } = await supabase.from("nutrition_plans").select("*").eq("client_id", client.id);
+        const oggiP = fmt(new Date()); const kP = (r) => r.data_inizio || r.data_aggiornamento || "";
+        const inizP = (tuttiPiani || []).filter((r) => r.kcal != null && kP(r) && kP(r) <= oggiP);
+        const validiP = inizP.filter((r) => !r.data_fine || r.data_fine >= oggiP);
+        const pi = [...(validiP.length ? validiP : inizP)].sort((x, y) => kP(y).localeCompare(kP(x)))[0] || null;
         const { data: ai } = await supabase.from("andamento_impostazioni").select("impostazioni").eq("client_id", client.id).maybeSingle();
         if (vivo) { setRaw(calcola(client, { tr, kc, bil: bil || [], ci: ci || [], ck: checkins || [], cicloAttivo: im?.attivo, fase: an?.fase, piano: pi })); setImp(ai?.impostazioni || {}); }
       } catch (e) { if (vivo) setRaw({ errore: true }); }
