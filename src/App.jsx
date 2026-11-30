@@ -886,6 +886,22 @@ function RiepilogoSettimana({ client }) {
   );
 }
 
+/* Tema natalizio lato cliente: attivo solo a dicembre. Neve leggera (si ferma se la cliente ha ridotto le animazioni), ghirlanda sottile, tocco di rosso. */
+function ePeriodoNatale() {
+  const o = formatDataLocale(new Date());
+  return o >= "2026-12-01" && o <= "2026-12-31";
+}
+function NeveNatale() {
+  const fiocchi = Array.from({ length: 22 }).map((_, i) => ({ sx: 3 + ((i * 37) % 94), dim: 11 + ((i * 5) % 10), dur: 12 + ((i * 3) % 9), rit: -((i * 2.3) % 14), op: 0.45 + ((i * 7) % 4) * 0.1 }));
+  return (
+    <div aria-hidden="true" className="neve-natale" style={{ position: "fixed", inset: 0, pointerEvents: "none", overflow: "hidden", zIndex: 5 }}>
+      <style>{"@keyframes neveGiu{0%{transform:translate3d(0,-8vh,0)}50%{transform:translate3d(14px,50vh,0)}100%{transform:translate3d(-6px,108vh,0)}}@media (prefers-reduced-motion: reduce){.neve-natale{display:none}}"}</style>
+      {fiocchi.map((f, i) => (
+        <span key={i} style={{ position: "absolute", top: 0, left: `${f.sx}%`, fontSize: f.dim, color: "#9CC8EE", opacity: f.op, animation: `neveGiu ${f.dur}s linear ${f.rit}s infinite` }}>❄</span>
+      ))}
+    </div>
+  );
+}
 function ClientHome({ client, onAggiornato, menu = [], onApri, lezioneProssima = null }) {
   const [prenotaAperto, setPrenotaAperto] = useState(false);
   const [profiloAperto, setProfiloAperto] = useState(false);
@@ -938,9 +954,22 @@ function ClientHome({ client, onAggiornato, menu = [], onApri, lezioneProssima =
   return (
     <div className="px-5 pt-4 pb-24 space-y-4">
       <div className="flex flex-col gap-4" style={{ minHeight: "calc(100dvh - 6.5rem - env(safe-area-inset-bottom))" }}>
-      <div>
-        <h1 className="text-xl font-semibold text-slate-800">Ciao {client.nome} 👋</h1>
-        <p className="text-slate-500 text-xs mt-0.5">Costanza batte perfezione, sempre.</p>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-xl font-semibold text-slate-800">Ciao {client.nome} 👋</h1>
+          <p className="text-slate-500 text-xs mt-0.5">{ePeriodoNatale() ? "Buone feste in movimento ✨" : "Costanza batte perfezione, sempre."}</p>
+        </div>
+        {(() => {
+          const oggiAv = formatDataLocale(new Date());
+          if (oggiAv < "2026-11-30" || oggiAv > "2026-12-24") return null;
+          return (
+            <a href="https://morganaworkout.com/avvento/" target="_blank" rel="noopener noreferrer" aria-label="Apri il calendario dell’avvento"
+              className="flex-shrink-0 w-[52px] h-[52px] rounded-2xl flex flex-col items-center justify-center gap-0.5 text-white" style={{ background: "#B3262E" }}>
+              <span className="text-xl leading-none">🎁</span>
+              <span className="text-[10px] leading-none" style={{ color: "#ffffff" }}>Avvento</span>
+            </a>
+          );
+        })()}
       </div>
 
       <ConsensiCliente client={client} posizione="alto" />
@@ -5843,7 +5872,9 @@ function ClientApp({ session, anteprima = null, onTornaCoach = null }) {
   ].filter((n) => !anteprima || (n.key !== "chat" && n.key !== "notifiche"));
 
   return (
-    <div className="h-[100dvh] flex flex-col bg-slate-50 max-w-md mx-auto">
+    <div className="h-[100dvh] flex flex-col bg-slate-50 max-w-md mx-auto" style={ePeriodoNatale() ? { background: "#f4f9ff" } : undefined}>
+      {ePeriodoNatale() && tab === "home" && <NeveNatale />}
+      {ePeriodoNatale() && <div aria-hidden="true" className="flex-shrink-0" style={{ height: 3, background: "repeating-linear-gradient(90deg,#B3262E 0 8px,#ffffff 8px 16px,#27466D 16px 24px)" }} />}
       <div className="flex items-center justify-between px-5 pt-5 flex-shrink-0">
         {tab !== "home" ? (
           <button onClick={() => setTab("home")} className="flex items-center gap-1 text-sky-600 text-sm font-medium py-1 pr-3">
