@@ -14,6 +14,7 @@ import AndamentoCliente from "./AndamentoCliente";
 import { ConsigliProgramma, ValutazioneEstetica, MOTIVI_CALO, MOTIVI_SOLO_COACH, etichettaMotivo, gruppoCarico } from "./ConsigliEstetica";
 import { QuadroGenerale, NoteRapide, TraguardiENotifiche, ElencoLaterale, PrimoEUltimoCheck } from "./QuadroCliente";
 import { SfideCliente, CodiceAmicaCliente, SfideCoach, contaSfideCoach } from "./Sfide";
+import { ePeriodoNatale, logoApp } from "./tema";
 import {
   Home, ClipboardList, TrendingUp, Dumbbell, Phone, BookOpen,
   LogOut, ChevronRight, CheckCircle2, Clock, ArrowLeft, Camera,
@@ -237,7 +238,7 @@ function Login({ erroreLink }) {
           </div>
         )}
         <div className="text-center mb-10">
-          <img src="/logo.png" alt="MorGainz" className="h-32 w-auto mx-auto mb-4 rounded-3xl bg-white p-3" />
+          <img src={logoApp()} alt="MorGainz" className="h-32 w-auto mx-auto mb-4 rounded-3xl bg-white p-3" />
           <h1 className="text-white text-2xl font-semibold tracking-tight">Coaching by Morgana</h1>
           <p className="text-slate-400 text-sm mt-1">Il tuo spazio di allenamento, sempre con te</p>
         </div>
@@ -887,17 +888,13 @@ function RiepilogoSettimana({ client }) {
 }
 
 /* Tema natalizio lato cliente: attivo solo a dicembre. Neve leggera (si ferma se la cliente ha ridotto le animazioni), ghirlanda sottile, tocco di rosso. */
-function ePeriodoNatale() {
-  const o = formatDataLocale(new Date());
-  return o >= "2026-12-01" && o <= "2026-12-31";
-}
 function NeveNatale() {
-  const fiocchi = Array.from({ length: 22 }).map((_, i) => ({ sx: 3 + ((i * 37) % 94), dim: 11 + ((i * 5) % 10), dur: 12 + ((i * 3) % 9), rit: -((i * 2.3) % 14), op: 0.45 + ((i * 7) % 4) * 0.1 }));
+  const fiocchi = Array.from({ length: 22 }).map((_, i) => ({ sx: 3 + ((i * 37) % 94), dim: 13 + ((i * 5) % 12), dur: 12 + ((i * 3) % 9), rit: -((i * 2.3) % 14), op: 0.65 + ((i * 7) % 4) * 0.1 }));
   return (
     <div aria-hidden="true" className="neve-natale" style={{ position: "fixed", inset: 0, pointerEvents: "none", overflow: "hidden", zIndex: 5 }}>
       <style>{"@keyframes neveGiu{0%{transform:translate3d(0,-8vh,0)}50%{transform:translate3d(14px,50vh,0)}100%{transform:translate3d(-6px,108vh,0)}}@media (prefers-reduced-motion: reduce){.neve-natale{display:none}}"}</style>
       {fiocchi.map((f, i) => (
-        <span key={i} style={{ position: "absolute", top: 0, left: `${f.sx}%`, fontSize: f.dim, color: "#9CC8EE", opacity: f.op, animation: `neveGiu ${f.dur}s linear ${f.rit}s infinite` }}>❄</span>
+        <span key={i} style={{ position: "absolute", top: 0, left: `${f.sx}%`, fontSize: f.dim, color: "#6FA8DC", opacity: f.op, animation: `neveGiu ${f.dur}s linear ${f.rit}s infinite` }}>❄</span>
       ))}
     </div>
   );
@@ -5881,7 +5878,7 @@ function ClientApp({ session, anteprima = null, onTornaCoach = null }) {
             <ArrowLeft size={18} /> Home
           </button>
         ) : (
-          <img src="/logo.png" alt="MorGainz" className="h-8 w-auto" />
+          <img src={logoApp()} alt="MorGainz" className={ePeriodoNatale() ? "h-12 w-auto" : "h-8 w-auto"} />
         )}
         {!anteprima && (
           <div className="flex items-center gap-4">
@@ -17018,7 +17015,7 @@ function AdminApp({ onVistaCliente }) {
     <div className={`min-h-screen bg-slate-50 ${feedAperto ? "lg:pr-[17rem]" : ""}`}>
       <FeedCoach onSelect={setSelectedId} aperto={feedAperto} setAperto={cambiaFeed} />
       <div className="flex items-center justify-between px-6 pt-5 max-w-3xl mx-auto">
-        <div className="flex items-center gap-2"><img src="/logo.png" alt="MorGainz" className="h-11 w-auto" /><span className="text-slate-400 text-xs font-medium tracking-wide">PANNELLO COACH</span></div>
+        <div className="flex items-center gap-2"><img src={logoApp()} alt="MorGainz" className={ePeriodoNatale() ? "h-14 w-auto" : "h-11 w-auto"} /><span className="text-slate-400 text-xs font-medium tracking-wide">PANNELLO COACH</span></div>
         <div className="flex items-center gap-4">
           {onVistaCliente && <button onClick={onVistaCliente} className="text-sky-600 text-xs font-medium">Vista cliente</button>}
           <button onClick={() => supabase.auth.signOut()} className="text-slate-400 flex items-center gap-1 text-xs"><LogOut size={14} /> Esci</button>
@@ -17065,7 +17062,7 @@ function ImpostaPassword({ onFatto }) {
     <div className="min-h-screen bg-gradient-to-b from-slate-800 to-slate-900 flex flex-col items-center justify-center px-6">
       <div className="w-full max-w-sm">
         <div className="text-center mb-8">
-          <img src="/logo.png" alt="MorGainz" className="h-28 w-auto mx-auto mb-4 rounded-3xl bg-white p-3" />
+          <img src={logoApp()} alt="MorGainz" className="h-28 w-auto mx-auto mb-4 rounded-3xl bg-white p-3" />
           <h1 className="text-white text-xl font-semibold">Benvenuta!</h1>
           <p className="text-slate-400 text-sm mt-1">Crea una password per accedere da qui in poi con email e password.</p>
         </div>
