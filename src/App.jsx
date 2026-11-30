@@ -2953,6 +2953,63 @@ function VariazioniCheck({ r, prec }) {
     </div>
   );
 }
+/* Coach: un solo grafico nel tempo con peso, circonferenza addominale e kcal del piano. Le righe tratteggiate sono i cambi di ciclo alimentare, le fasce chiare le settimane di scarico. */
+function GraficoUnicoCliente({ clientId, checkins, piani }) {
+  const [scarichi, setScarichi] = useState([]);
+  const [mostra, setMostra] = useState({ peso: true, vita: true, kcal: true });
+  useEffect(() => {
+    let vivo = true;
+    (async () => { try { const { data } = await supabase.from("scarichi").select("dal, al").eq("client_id", clientId); if (vivo) setScarichi(data || []); } catch (e) { /* ignora */ } })();
+    return () => { vivo = false; };
+  }, [clientId]);
+  const t = (d) => new Date(`${String(d).slice(0, 10)}T12:00:00`).getTime();
+  const fd = (v) => new Date(v).toLocaleDateString("it-IT", { day: "2-digit", month: "2-digit" });
+  const ord = pianiOrdinati(piani);
+  const punti = {};
+  const aggiungi = (d, campi) => { const k = t(d); punti[k] = { ...(punti[k] || { t: k }), ...campi }; };
+  (checkins || []).forEach((c) => {
+    if (!c.data_check) return;
+    const peso = Number(c.peso_kg), vita = Number(c.ombelico_cm);
+    aggiungi(c.data_check, { ...(peso > 0 ? { peso } : {}), ...(vita > 0 ? { vita } : {}) });
+  });
+  ord.forEach((p) => aggiungi(p.data_inizio || p.data_aggiornamento, { kcal: Number(p.kcal) }));
+  const oggiS = formatDataLocale(new Date());
+  const ultimoPiano = pianoDelGiorno(ord, oggiS);
+  if (ultimoPiano) aggiungi(oggiS, { kcal: Number(ultimoPiano.kcal) });
+  const dati = Object.values(punti).sort((a, b) => a.t - b.t);
+  if (dati.length < 2) return null;
+  const min = dati[0].t, max = dati[dati.length - 1].t;
+  const cambi = ord.map((p) => t(p.data_inizio || p.data_aggiornamento)).filter((x) => x > min && x <= max);
+  const scar = scarichi.filter((x) => x.dal && x.al && t(x.al) >= min && t(x.dal) <= max);
+  const chip = (k, l, col) => (
+    <button key={k} onClick={() => setMostra((m) => ({ ...m, [k]: !m[k] }))} className={`text-[11px] rounded-full border px-2.5 py-1 ${mostra[k] ? "bg-sky-50 border-sky-300 text-sky-800" : "bg-white border-slate-200 text-slate-400"}`}>
+      <span className="inline-block w-2 h-2 rounded-full mr-1.5 align-middle" style={{ background: col }} />{l}
+    </button>
+  );
+  return (
+    <Card className="p-4 space-y-2">
+      <p className="text-xs uppercase tracking-wide text-slate-500 font-medium">Andamento complessivo</p>
+      <div className="flex gap-1.5 flex-wrap">{chip("peso", "Peso (kg)", "#27466D")}{chip("vita", "Vita (cm)", "#4F8FD0")}{chip("kcal", "kcal del piano", "#9CC8EE")}</div>
+      <div className="h-56">
+        <ResponsiveContainer width="100%" height="100%">
+          <LineChart data={dati} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
+            <CartesianGrid stroke="#e0f2fe" />
+            <XAxis dataKey="t" type="number" scale="time" domain={[min, max]} tickFormatter={fd} tick={{ fontSize: 10 }} />
+            <YAxis yAxisId="p" domain={["auto", "auto"]} tick={{ fontSize: 10 }} hide={!mostra.peso && !mostra.vita} />
+            <YAxis yAxisId="k" orientation="right" domain={["auto", "auto"]} tick={{ fontSize: 10 }} hide={!mostra.kcal} />
+            <Tooltip labelFormatter={(v) => fd(v)} />
+            {scar.map((x, i) => <ReferenceArea key={"s" + i} yAxisId="p" x1={Math.max(min, t(x.dal))} x2={Math.min(max, t(x.al))} fill="#BFDBFE" fillOpacity={0.5} />)}
+            {cambi.map((x, i) => <ReferenceLine key={"c" + i} yAxisId="p" x={x} stroke="#7FB2E5" strokeDasharray="4 3" />)}
+            {mostra.peso && <Line yAxisId="p" type="monotone" dataKey="peso" name="Peso (kg)" stroke="#27466D" strokeWidth={2} dot={{ r: 3 }} connectNulls />}
+            {mostra.vita && <Line yAxisId="p" type="monotone" dataKey="vita" name="Vita (cm)" stroke="#4F8FD0" strokeWidth={2} dot={{ r: 3 }} connectNulls />}
+            {mostra.kcal && <Line yAxisId="k" type="stepAfter" dataKey="kcal" name="kcal del piano" stroke="#9CC8EE" strokeWidth={2} dot={false} connectNulls />}
+          </LineChart>
+        </ResponsiveContainer>
+      </div>
+      <p className="text-[11px] text-slate-400">Righe tratteggiate: cambio di ciclo alimentare · fasce azzurre: settimane di scarico.</p>
+    </Card>
+  );
+}
 function giorniDelPeriodo(da, a) {
   const out = []; const d = new Date(da + "T12:00:00"); const f = new Date(a + "T12:00:00");
   for (let n = 0; d <= f && n < 800; n++) { out.push(formatDataLocale(d)); d.setDate(d.getDate() + 1); }
@@ -3146,6 +3203,7 @@ function ClientNutrizione({ piano, storico, daNutrizionista = false }) {
             <div key={i} className="border-b border-slate-100 last:border-0 pb-2 last:pb-0">
               <div className="flex justify-between text-sm"><span className="font-medium text-slate-700">{x.nome}</span>{x.kcal != null && <span className="text-slate-500">{x.kcal} kcal</span>}</div>
               <p className="text-xs text-slate-500 mt-0.5">Proteine {x.proteine_g ?? "—"} g · Carboidrati {x.carboidrati_g ?? "—"} g · Grassi {x.grassi_g ?? "—"} g</p>
+              {x.descrizione && <p className="text-xs text-slate-700 mt-1 whitespace-pre-wrap">{x.descrizione}</p>}
             </div>
           ))}
         </Card>
@@ -6023,10 +6081,11 @@ function ImportaNutrizioneCSV({ clientId, onFatto }) {
           righe.forEach((r) => {
             if (!ini && iI >= 0) ini = dataIso(r[iI]);
             if (!fin && iF >= 0) fin = dataIso(r[iF]);
-            // le note/commenti del file non si importano: nell'app restano solo i dati inseriti da Morgana
+            // la nota di ogni riga-pasto è la descrizione del pasto (cosa mangiare, in grammi); le note del ciclo non si importano
             const nomePasto = iPa >= 0 ? (r[iPa] || "").trim() : "";
+            const descr = iNo >= 0 ? (r[iNo] || "").trim() : "";
             const v = { kcal: num(r[iK]), proteine_g: iPr >= 0 ? num(r[iPr]) : null, carboidrati_g: iC >= 0 ? num(r[iC]) : null, grassi_g: iG >= 0 ? num(r[iG]) : null };
-            if (nomePasto && !/^totale/i.test(nomePasto)) pasti.push({ nome: nomePasto, ...v });
+            if (nomePasto && !/^totale/i.test(nomePasto)) pasti.push({ nome: nomePasto, ...v, ...(descr ? { descrizione: descr } : {}) });
             else if (!tot) tot = v;
           });
           if (!tot && pasti.length) {
@@ -6097,11 +6156,11 @@ function AnteprimaCliente({ client }) {
 }
 
 function pastiPerForm(src) {
-  return (src?.pasti || []).map((x) => ({ nome: x.nome || "", kcal: x.kcal ?? "", p: x.proteine_g ?? "", c: x.carboidrati_g ?? "", g: x.grassi_g ?? "" }));
+  return (src?.pasti || []).map((x) => ({ nome: x.nome || "", kcal: x.kcal ?? "", p: x.proteine_g ?? "", c: x.carboidrati_g ?? "", g: x.grassi_g ?? "", d: x.descrizione || "" }));
 }
 function pastiDaForm(lista) {
   const n = (v) => (v === "" || v == null ? null : Number(v));
-  const out = (lista || []).filter((x) => (x.nome || "").trim()).map((x) => ({ nome: x.nome.trim(), kcal: n(x.kcal), proteine_g: n(x.p), carboidrati_g: n(x.c), grassi_g: n(x.g) }));
+  const out = (lista || []).filter((x) => (x.nome || "").trim()).map((x) => ({ nome: x.nome.trim(), kcal: n(x.kcal), proteine_g: n(x.p), carboidrati_g: n(x.c), grassi_g: n(x.g), ...((x.d || "").trim() ? { descrizione: x.d.trim() } : {}) }));
   return out.length ? out : null;
 }
 
@@ -6242,7 +6301,7 @@ function NutrizioneForm({ clientId, ultimo, onSalvato, modifica, onAnnullaModifi
       <div className="space-y-2">
         <div className="flex items-center justify-between">
           <p className="text-xs text-slate-500">Suddivisione per pasti (facoltativa)</p>
-          <button onClick={() => setF({ ...f, pasti: [...(f.pasti || []), { nome: "", kcal: "", p: "", c: "", g: "" }] })} className="text-xs text-sky-600 font-medium">+ Pasto</button>
+          <button onClick={() => setF({ ...f, pasti: [...(f.pasti || []), { nome: "", kcal: "", p: "", c: "", g: "", d: "" }] })} className="text-xs text-sky-600 font-medium">+ Pasto</button>
         </div>
         {(f.pasti || []).map((r, i) => {
           const set = (k) => (e) => setF({ ...f, pasti: f.pasti.map((x, j) => (j === i ? { ...x, [k]: e.target.value } : x)) });
@@ -6258,6 +6317,7 @@ function NutrizioneForm({ clientId, ultimo, onSalvato, modifica, onAnnullaModifi
                 <input type="number" value={r.c} onChange={set("c")} placeholder="C g" className="min-w-0 border border-slate-200 rounded-lg px-2 py-1.5 text-xs" />
                 <input type="number" value={r.g} onChange={set("g")} placeholder="G g" className="min-w-0 border border-slate-200 rounded-lg px-2 py-1.5 text-xs" />
               </div>
+              <input value={r.d || ""} onChange={set("d")} placeholder="Cosa mangiare, con i grammi (facoltativo)" className="w-full min-w-0 border border-slate-200 rounded-lg px-2 py-1.5 text-xs" />
             </div>
           );
         })}
@@ -9282,6 +9342,7 @@ function AdminClientDetail({ clientId, onBack, onChanged }) {
       )}
       {dossier && <DossierCheck client={client} onClose={() => setDossier(false)} />}
       {tab === "progressi" && <BottoneEsportaExcel clientId={client.id} label={<><Ic n="download"/> Esporta tutto lo storico di questa cliente (Excel con foto)</>} />}
+      {tab === "progressi" && <GraficoUnicoCliente clientId={client.id} checkins={checkins} piani={nutrizioneStorico} />}
       {tab === "progressi" && <ClientProgress checkins={checkins} altezza={client.altezza_cm} sesso={client.sesso} eta={calcolaEta(client.data_nascita) ?? client.eta} obiettivo={client.obiettivo_attuale} obiettivoDal={client.obiettivo_dal} titolo="Progressi e storico check" clientId={client.id} isAdmin />}
 
       {tab === "valutazione" && <ValutazioniBulb client={client} />}
@@ -9735,6 +9796,7 @@ function LezioniProgrammate({ clients, onSelect }) {
   const [passate, setPassate] = useState(false);
   const [modifica, setModifica] = useState(null);
   const [nuova, setNuova] = useState(false);
+  const [svolte, setSvolte] = useState({}); // calendar_event_id -> riga di lezioni_svolte (per il segno "fatta")
   const carica = async () => {
     const oggi = formatDataLocale(new Date());
     try {
@@ -9742,6 +9804,12 @@ function LezioniProgrammate({ clients, onSelect }) {
       q = passate ? q.lt("data", oggi).order("data", { ascending: false }).limit(60) : q.gte("data", oggi).order("data").order("ora");
       const { data } = await q;
       setEventi(data || []);
+      try {
+        const ids = (data || []).map((x) => x.id);
+        const mappa = {};
+        if (ids.length) { const { data: ls } = await supabase.from("lezioni_svolte").select("id, fatta, calendar_event_id, pacchetto_id, client_id").in("calendar_event_id", ids); (ls || []).forEach((x) => { mappa[x.calendar_event_id] = x; }); }
+        setSvolte(mappa);
+      } catch (e) { setSvolte({}); }
       const { data: g } = await supabase.from("gruppi_bulb").select("id, nome");
       const m = {}; (g || []).forEach((x) => { m[x.id] = x.nome; }); setGruppi(m);
     } catch (e) { setEventi([]); }
@@ -9765,6 +9833,18 @@ function LezioniProgrammate({ clients, onSelect }) {
     setEventi((ev) => ev.map((x) => (r.tutti.some((t) => t.id === x.id) ? { ...x, sala_prenotata: nuovo } : x)));
     const { error } = await supabase.from("calendar_events").update({ sala_prenotata: nuovo }).in("id", r.tutti.map((x) => x.id));
     if (error) carica();
+  };
+  const cambiaFattaRiga = async (r) => {
+    const righeSv = r.tutti.map((x) => svolte[x.id]).filter(Boolean);
+    if (righeSv.length === 0) return;
+    const nuovo = !righeSv.every((x) => x.fatta);
+    setSvolte((m) => { const n = { ...m }; righeSv.forEach((x) => { n[x.calendar_event_id] = { ...x, fatta: nuovo }; }); return n; });
+    const { error } = await supabase.from("lezioni_svolte").update({ fatta: nuovo }).in("id", righeSv.map((x) => x.id));
+    if (error) { carica(); return; }
+    for (const x of righeSv) {
+      if (nuovo) inviaPush({ evento: "lezione", client_id: x.client_id });
+      if (nuovo && x.pacchetto_id) { try { await chiudiPacchettoSeFinito(x.client_id, x.pacchetto_id); } catch (e) { /* ignora */ } }
+    }
   };
   const etGiorno = (d) => new Date(`${d}T12:00:00`).toLocaleDateString("it-IT", { weekday: "long", day: "numeric", month: "long" });
   if (nuova) return <NuovoEventoForm clients={clients} onSalvato={() => { setNuova(false); carica(); }} onAnnulla={() => setNuova(false)} />;
@@ -9800,6 +9880,15 @@ function LezioniProgrammate({ clients, onSelect }) {
                   <span className={`w-5 h-5 rounded-md flex items-center justify-center flex-shrink-0 ${sala ? "bg-sky-500" : "border-2 border-slate-300"}`}>{sala && <CheckCircle2 size={14} className="text-white" />}</span>
                   {sala ? "Sala prenotata ✓" : "Sala da prenotare"}
                 </button>
+                {r.tutti.some((x) => svolte[x.id]) && (() => {
+                  const fatta = r.tutti.map((x) => svolte[x.id]).filter(Boolean).every((x) => x.fatta);
+                  return (
+                    <button onClick={() => cambiaFattaRiga(r)} className="flex items-center gap-2 text-xs text-slate-600">
+                      <span className={`w-5 h-5 rounded-md flex items-center justify-center flex-shrink-0 ${fatta ? "bg-sky-700" : "border-2 border-slate-300"}`}>{fatta && <CheckCircle2 size={14} className="text-white" />}</span>
+                      {fatta ? "Lezione fatta ✓" : "Segna lezione come fatta"}
+                    </button>
+                  );
+                })()}
               </Card>
             );
           })}
@@ -9884,6 +9973,7 @@ function CalendarioAgenda({ clients, onSelect }) {
     if (e.stato === "richiesta") pezzi.push("da confermare");
     if (e.stato === "annullata") pezzi.push("annullata");
     if (e.stato === "persa") pezzi.push("persa");
+    if (e.tipo === "lezione" && e.stato === "confermato") pezzi.push(e.sala_prenotata ? "sala ✓" : "sala da prenotare");
     if (e.fuori_disponibilita) pezzi.push("eccezione (fuori orario standard)");
     if (e.extra_euro) pezzi.push("costo aggiuntivo da riscuotere");
     if (e.nota) pezzi.push(e.nota);
@@ -9933,6 +10023,34 @@ function CalendarioAgenda({ clients, onSelect }) {
       )}
       {mostraForm && <NuovoEventoForm clients={clients} onAnnulla={() => setMostraForm(false)} onSalvato={() => { setMostraForm(false); caricaEventi(); }} />}
 
+      {(() => {
+        const lun = new Date(); lun.setHours(12, 0, 0, 0); lun.setDate(lun.getDate() - ((lun.getDay() + 6) % 7));
+        const giorniSett = Array.from({ length: 7 }).map((_, n) => { const d = new Date(lun); d.setDate(d.getDate() + n); return d; });
+        const oggiStr = formatDataLocale(new Date());
+        return (
+          <div>
+            <p className="text-[11px] uppercase tracking-wide text-slate-500 font-medium px-1 mb-1">Questa settimana</p>
+            <div className="grid grid-cols-7 gap-1">
+              {giorniSett.map((d) => {
+                const ds = formatDataLocale(d);
+                const evs = eventi.filter((e) => e.data === ds && e.tipo !== "promemoria");
+                const attivo = ds === oggiStr;
+                return (
+                  <button key={ds} onClick={() => { setMese(d.getMonth()); setAnno(d.getFullYear()); setGiornoFiltro(d.getDate()); }}
+                    className={`rounded-xl py-2 flex flex-col items-center gap-1 border ${attivo ? "border-sky-400 bg-sky-50" : "border-slate-200 bg-white"}`}>
+                    <span className="text-[10px] text-slate-400">{["D", "L", "M", "M", "G", "V", "S"][d.getDay()]}</span>
+                    <span className="text-sm font-medium text-slate-700">{d.getDate()}</span>
+                    <span className="flex gap-0.5 flex-wrap justify-center min-h-[6px] px-0.5">
+                      {[...evs].sort((a, b) => ORDINE_TIPO_DOT[a.tipo] - ORDINE_TIPO_DOT[b.tipo]).slice(0, 4).map((e, idx) => <span key={idx} className={`w-1.5 h-1.5 rounded-full ${COLORE_TIPO[e.tipo]}`} />)}
+                    </span>
+                    <span className="text-[10px] text-slate-500">{evs.length > 0 ? evs.length : "·"}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
       <div className="flex items-center justify-between">
         <button onClick={() => cambiaMese(-1)} className="text-slate-400 px-2">‹</button>
         <p className="text-sm font-medium text-slate-700">{MESI[mese]} {anno}</p>
