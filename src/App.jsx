@@ -2928,6 +2928,31 @@ function avvisiNutrizione(piani, oggi) {
   }
   return out;
 }
+/* Coach: variazioni di un check rispetto al precedente (tutte le misure presenti in entrambi), in toni di blu. */
+function VariazioniCheck({ r, prec }) {
+  if (!prec) return null;
+  const campi = [["peso_kg", "Peso", "kg"], ["petto_cm", "Petto", "cm"], ["spalle_cm", "Spalle", "cm"], ["sopra_ombelico_cm", "Sopra ombelico", "cm"], ["ombelico_cm", "Ombelico", "cm"], ["sotto_ombelico_cm", "Sotto ombelico", "cm"], ["glutei_cm", "Glutei", "cm"], ["coscia_dx_cm", "Coscia dx", "cm"], ["braccio_dx_cm", "Braccio dx", "cm"], ["collo_cm", "Collo", "cm"]];
+  const righe = campi.map(([k, l, u]) => {
+    const a = Number(r[k]), b = Number(prec[k]);
+    if (r[k] == null || prec[k] == null || !Number.isFinite(a) || !Number.isFinite(b) || a === 0 || b === 0) return null;
+    return { l, u, d: Math.round((a - b) * 100) / 100 };
+  }).filter(Boolean);
+  if (righe.length === 0) return null;
+  const fmt = (n) => String(Math.abs(n)).replace(".", ",");
+  return (
+    <div className="mt-2">
+      <p className="text-[11px] text-slate-400 mb-1">Rispetto al check del {String(prec.data_check).split("-").reverse().slice(0, 2).join("/")}</p>
+      <div className="grid grid-cols-2 gap-1.5">
+        {righe.map((x) => (
+          <div key={x.l} className={`rounded-lg px-2.5 py-1.5 flex items-center justify-between text-xs ${x.d === 0 ? "bg-slate-100" : "bg-sky-50"}`}>
+            <span className="text-slate-500">{x.l}</span>
+            <span className={`font-medium ${x.d === 0 ? "text-slate-500" : "text-sky-800"}`}>{x.d === 0 ? "= invariato" : `${x.d > 0 ? "▲ +" : "▼ −"}${fmt(x.d)} ${x.u}`}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 function giorniDelPeriodo(da, a) {
   const out = []; const d = new Date(da + "T12:00:00"); const f = new Date(a + "T12:00:00");
   for (let n = 0; d <= f && n < 800; n++) { out.push(formatDataLocale(d)); d.setDate(d.getDate() + 1); }
@@ -9220,7 +9245,7 @@ function AdminClientDetail({ clientId, onBack, onChanged }) {
           {!mostraCheckForm && !checkInModifica && (
             <Card className="p-4">
               <ul className="space-y-2">
-                {checkins.map((r) => (
+                {checkins.map((r, i) => (
                   <li key={r.id} className="border-b border-slate-100 pb-2">
                     <div className="flex items-center gap-2">
                       <button onClick={() => setCheckInModifica(r)} className="flex-1 min-w-0 flex justify-between items-center text-sm text-left">
@@ -9240,6 +9265,7 @@ function AdminClientDetail({ clientId, onBack, onChanged }) {
                         <X size={15} />
                       </button>
                     </div>
+                    <VariazioniCheck r={r} prec={checkins[i + 1]} />
                     <FotoCheck checkin={r} />
                     <CommentoCheck checkin={r} tutti={checkins} client={client} />
                   </li>
