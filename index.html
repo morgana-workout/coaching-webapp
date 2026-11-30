@@ -36,7 +36,7 @@ input:focus, textarea:focus, select:focus { outline: none; box-shadow: 0 0 0 3px
         var inizio = Date.now();
         try { // a dicembre la schermata di apertura mostra il logo natalizio
           var dt = new Date(), oggiS = dt.getFullYear() + "-" + ("0" + (dt.getMonth() + 1)).slice(-2) + "-" + ("0" + dt.getDate()).slice(-2);
-          if (oggiS >= "2026-11-30" && oggiS <= "2026-12-31") { var im = document.querySelector("#splash img"); if (im) { im.src = "/logo-natale.png"; im.style.width = "280px"; } }
+          if (oggiS >= "2026-11-30" && oggiS <= "2026-12-31") { var im = document.querySelector("#splash img"); if (im) { im.style.width = "280px"; im.style.opacity = "0"; var pronto = function () { im.style.opacity = "1"; inizio = Date.now(); }; im.onload = pronto; im.onerror = function () { im.style.opacity = "1"; }; im.src = "/logo-natale.png"; } }
         } catch (e) { /* nessun problema */ }
         function esci() {
           var el = document.getElementById("splash");
@@ -45,7 +45,7 @@ input:focus, textarea:focus, select:focus { outline: none; box-shadow: 0 0 0 3px
           setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 1200);
         }
         window.splashEsci = function () { var resto = Math.max(0, 1500 - (Date.now() - inizio)); setTimeout(esci, resto); };
-        window.addEventListener("load", function () { window.splashEsci(); }); // pagina pronta
+        window.addEventListener("load", function () { setTimeout(window.splashEsci, 50); }); // pagina pronta
         setTimeout(esci, 9000); // sicurezza: non resta mai bloccata
       })();
     </script>
