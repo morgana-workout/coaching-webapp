@@ -1,7 +1,7 @@
 import { confermaApp } from "./Dialoghi";
 import React, { useState, useMemo } from "react";
 import { supabase } from "./supabaseClient";
-import { X, Plus, Search, Trash2, Pencil, BookOpen, UtensilsCrossed, Apple, Mic } from "lucide-react";
+import { X, Plus, Search, Trash2, Pencil, BookOpen, UtensilsCrossed, Apple, Mic, Camera } from "lucide-react";
 
 /* Ricette e pasti standard della sezione Macros (usati da DiarioKcal) */
 
@@ -326,7 +326,7 @@ function RicettaForm({ r, foods, clientId, isAdmin, onAnnulla, onSalvata }) {
       ? await supabase.from("kcal_ricette").update(riga).eq("id", r.id)
       : await supabase.from("kcal_ricette").insert({ ...riga, creato_da: isAdmin ? "coach" : "cliente" });
     setSalvando(false);
-    if (error) { alert("Non sono riuscita a salvare la ricetta."); return; }
+    if (error) { alert("Non siamo riusciti a salvare la ricetta. Riprova tra un attimo 🫶🏻"); return; }
     onSalvata();
   };
 
@@ -438,7 +438,7 @@ function PastoForm({ p, foods, clientId, isAdmin, onAnnulla, onSalvato }) {
       ? await supabase.from("kcal_pasti_standard").update(riga).eq("id", p.id)
       : await supabase.from("kcal_pasti_standard").insert({ ...riga, creato_da: isAdmin ? "coach" : "cliente" });
     setSalvando(false);
-    if (error) { alert("Non sono riuscita a salvare il pasto."); return; }
+    if (error) { alert("Non siamo riusciti a salvare il pasto. Riprova tra un attimo 🫶🏻"); return; }
     onSalvato();
   };
   return (
@@ -479,7 +479,7 @@ export function SalvaPastoModal({ voci, meal, clientId, isAdmin, onChiudi, onSal
       nome: nome.trim(), pasto: meal, voci: snap, client_id: isAdmin && per === "tutte" ? null : clientId, creato_da: isAdmin ? "coach" : "cliente",
     });
     setSalvando(false);
-    if (error) { alert("Non sono riuscita a salvarlo."); return; }
+    if (error) { alert("Non siamo riusciti a salvarlo. Riprova tra un attimo 🫶🏻"); return; }
     onSalvato();
   };
   const t = somma(voci);
@@ -504,7 +504,7 @@ export function SalvaPastoModal({ voci, meal, clientId, isAdmin, onChiudi, onSal
 }
 
 /* ---------- "+ Aggiungi" nel diario: pasto standard / ricetta / alimento ---------- */
-export function SceltaAggiunta({ meal, pasti, ricette, onAlimento, onPasto, onRicetta, onVoce, onChiudi }) {
+export function SceltaAggiunta({ meal, pasti, ricette, onAlimento, onPasto, onRicetta, onVoce, onFoto, onChiudi }) {
   const [modo, setModo] = useState(null);
   const ordinati = (arr, key) => [...arr].sort((a, b) => (b[key] === meal) - (a[key] === meal) || a.nome.localeCompare(b.nome, "it"));
   const bottone = (Icon, titolo, sotto, onClick) => (
@@ -521,6 +521,13 @@ export function SceltaAggiunta({ meal, pasti, ricette, onAlimento, onPasto, onRi
       </div>
       {!modo && (
         <div className="space-y-2">
+          {onFoto && (
+            <label className="w-full flex items-center gap-3 text-left border border-slate-200 rounded-xl px-4 py-3 cursor-pointer">
+              <Camera size={20} className="text-sky-600 flex-shrink-0" />
+              <div><div className="text-sm font-medium text-slate-800">Foto del piatto</div><div className="text-xs text-slate-400">Fotografa il piatto: ti propongo alimenti e grammi ✨</div></div>
+              <input type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => { const f = e.target.files && e.target.files[0]; e.target.value = ""; if (f) onFoto(f); }} />
+            </label>
+          )}
           {onVoce && bottone(Mic, "A voce o a testo", "Racconta cosa hai mangiato ✨ ci penso io", onVoce)}
           {bottone(UtensilsCrossed, "Pasto standard", `${pasti.length} disponibili · tutto il pasto con un tocco`, () => setModo("pasto"))}
           {bottone(BookOpen, "Ricetta", `${ricette.length} disponibili · con macro a porzione`, () => setModo("ricetta"))}

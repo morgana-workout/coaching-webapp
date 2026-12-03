@@ -923,6 +923,62 @@ function NeveNatale() {
   }, []);
   return <canvas ref={ref} aria-hidden="true" style={{ position: "fixed", left: 0, top: 0, width: "100vw", height: "100vh", pointerEvents: "none", zIndex: 50 }} />;
 }
+function ProgrammaLezioniGruppo({ client }) {
+  const [righe, setRighe] = useState(null);
+  const [sheet, setSheet] = useState(null);
+  const [prenota, setPrenota] = useState(false);
+  const [inviata, setInviata] = useState(false);
+  const carica = async () => {
+    const { data: pk } = await supabase.from("pacchetti_lezioni").select("id, numero_lezioni").eq("client_id", client.id).eq("stato", "attivo").order("creato_il", { ascending: false }).limit(1).maybeSingle();
+    let q = supabase.from("lezioni_svolte").select("id, numero, data, ora, fatta, calendar_event_id").eq("client_id", client.id).order("numero");
+    if (pk?.id) q = q.eq("pacchetto_id", pk.id);
+    const { data: ls } = await q;
+    const ids = (ls || []).map((r) => r.calendar_event_id).filter(Boolean);
+    let evs = {};
+    if (ids.length) {
+      const { data: ev } = await supabase.from("calendar_events").select("*").in("id", ids);
+      (ev || []).forEach((e) => { evs[e.id] = e; });
+    }
+    setRighe((ls || []).map((r) => ({ ...r, ev: r.calendar_event_id ? evs[r.calendar_event_id] || null : null })));
+  };
+  useEffect(() => { carica(); }, [client.id]);
+  if (righe === null) return <Card className="p-4 text-slate-400 text-sm">Caricamento...</Card>;
+  const fmt = (d) => d.split("-").reverse().slice(0, 2).join("/");
+  const fatte = righe.filter((r) => r.fatta).length;
+  const dafare = righe.length - fatte;
+  return (
+    <Card className="px-3.5 py-3">
+      {sheet && <ModificaLezioneSheet client={client} evento={sheet} onChiudi={() => setSheet(null)} onFatto={carica} />}
+      <div className="flex items-baseline justify-between">
+        <span className="text-slate-500 text-xs uppercase tracking-wide font-medium">Il programma delle lezioni</span>
+        <span className="text-[11px] text-slate-400">{fatte} fatte · {dafare} da fare</span>
+      </div>
+      {righe.length === 0 && <p className="text-slate-500 text-sm mt-2">Le lezioni compariranno qui appena le programmiamo insieme 🫶🏻</p>}
+      <div className="mt-2 divide-y divide-slate-100">
+        {righe.map((r) => {
+          const ev = r.ev;
+          const attiva = ev && ev.stato !== "annullata" && ev.stato !== "persa";
+          const quando = r.data ? `${fmt(r.data)}${r.ora ? ` · ${r.ora.slice(0, 5)}` : ""}` : null;
+          return (
+            <div key={r.id} className="py-2 flex items-center gap-2.5">
+              <span className="w-6 h-6 rounded-full flex-shrink-0 flex items-center justify-center text-[11px] font-semibold" style={r.fatta ? { background: "#3F78B3", color: "#ffffff" } : { background: "#E1EEFB", color: "#27466D" }}>{r.fatta ? "✓" : r.numero}</span>
+              <div className="flex-1 min-w-0">
+                <p className={`text-sm leading-tight ${r.fatta ? "text-slate-400" : "text-slate-800 font-medium"}`}>Lezione {r.numero}{quando && attiva ? ` · ${quando}` : ""}</p>
+                {!r.fatta && !attiva && <p className="text-[11px] text-slate-500">{ev && ev.stato === "persa" ? "Persa" : ev && ev.stato === "annullata" ? "Annullata: da riprogrammare" : "Da programmare"}</p>}
+                {!r.fatta && attiva && ev.stato === "richiesta" && <p className="text-[11px] text-slate-500">Da confermare</p>}
+              </div>
+              {r.fatta && <span className="text-[11px] text-slate-400 flex-shrink-0">Fatta</span>}
+              {!r.fatta && attiva && ev.stato === "confermato" && <button onClick={() => setSheet(ev)} className="text-sky-600 text-xs font-medium flex-shrink-0">Modifica ›</button>}
+              {!r.fatta && !attiva && <button onClick={() => { setInviata(false); setPrenota(true); }} className="text-sky-600 text-xs font-medium flex-shrink-0">Prenota ›</button>}
+            </div>
+          );
+        })}
+      </div>
+      {prenota && !inviata && <div className="mt-3"><PrenotaLezioneForm client={client} onFatto={() => { setInviata(true); carica(); }} /></div>}
+      {inviata && <p className="text-sky-600 text-sm mt-3">Richiesta inviata! 🫶🏻 Ti confermo presto orario e data ✨</p>}
+    </Card>
+  );
+}
 function ClientHome({ client, onAggiornato, menu = [], onApri, lezioneProssima = null }) {
   const [prenotaAperto, setPrenotaAperto] = useState(false);
   const [profiloAperto, setProfiloAperto] = useState(false);
@@ -1082,6 +1138,8 @@ function ClientHome({ client, onAggiornato, menu = [], onApri, lezioneProssima =
         </Card>
       )}
 
+      {isBulb && client.gruppo_id && <ProgrammaLezioniGruppo client={client} />}
+
       {isBulb && !pacchettoSingolo && (
         <Card className="px-3.5 py-3">
           <span className="text-slate-500 text-xs uppercase tracking-wide font-medium">Il tuo pacchetto</span>
@@ -1132,7 +1190,7 @@ function ClientHome({ client, onAggiornato, menu = [], onApri, lezioneProssima =
 
       {menu.length > 0 && (
         <div className="grid grid-cols-2 gap-3">
-          {menu.map((m) => (
+          {menu.filter((m) => !client.gruppo_id || ["log", "progressi", "extra"].includes(m.key)).map((m) => (
             <button key={m.key} onClick={() => onApri(m.key)}
               className="relative bg-white border border-slate-200 shadow-sm rounded-xl px-3 py-3 flex items-center gap-2.5 text-left active:bg-slate-50">
               <span className="relative text-sky-500">
@@ -5351,6 +5409,97 @@ function DossierCheck({ client, onClose }) {
   );
 }
 
+/* Note scritte dalla cliente nel log (nota finale dell'allenamento e note dei singoli esercizi): storico per la cliente, commento di Morgana su ognuna */
+function NoteLogStorico({ clientId, isAdmin = false }) {
+  const [aperto, setAperto] = useState(false);
+  const [voci, setVoci] = useState(null);
+  const [aperta, setAperta] = useState(null);
+  const [testo, setTesto] = useState("");
+  const [invio, setInvio] = useState(false);
+  const [errore, setErrore] = useState("");
+  const dt = (d) => String(d).split("-").reverse().join("/");
+  const carica = async () => {
+    try {
+      const [g, e, r] = await Promise.all([
+        supabase.from("note_allenamento").select("data, nota, risposta_coach, risposta_il").eq("client_id", clientId).order("data", { ascending: false }).limit(300),
+        supabase.from("training_entries").select("id, data, note, exercise_id, training_exercises(nome)").eq("client_id", clientId).not("note", "is", null).neq("note", "").order("data", { ascending: false }).limit(400),
+        supabase.from("risposte_note_esercizio").select("*").eq("client_id", clientId),
+      ]);
+      const rispEs = {}; (r.data || []).forEach((x) => { rispEs[`${x.exercise_id}|${x.data}`] = x; });
+      const out = [];
+      (g.data || []).filter((x) => (x.nota || "").trim()).forEach((x) => out.push({ k: `g|${x.data}`, tipo: "giorno", data: x.data, titolo: "Nota sull'allenamento", testo: x.nota.trim(), risposta: x.risposta_coach || "", risposta_il: x.risposta_il }));
+      const visti = new Set();
+      (e.data || []).forEach((x) => {
+        const k = `e|${x.exercise_id}|${x.data}`; if (visti.has(k)) return; visti.add(k);
+        const rr = rispEs[`${x.exercise_id}|${x.data}`];
+        out.push({ k, tipo: "esercizio", data: x.data, exercise_id: x.exercise_id, titolo: x.training_exercises?.nome || "Esercizio", testo: String(x.note).trim(), risposta: rr?.risposta_coach || "", risposta_il: rr?.risposta_il });
+      });
+      out.sort((a, b) => (b.data || "").localeCompare(a.data || "") || (a.tipo === "giorno" ? -1 : 1));
+      setVoci(out);
+    } catch (x) { setVoci([]); }
+  };
+  useEffect(() => { if (aperto && voci === null) carica(); }, [aperto]);
+  const rispondi = async (v) => {
+    const t = testo.trim(); if (!t) return;
+    setInvio(true); setErrore("");
+    const adesso = new Date().toISOString();
+    const { error } = v.tipo === "giorno"
+      ? await supabase.from("note_allenamento").update({ risposta_coach: t, risposta_il: adesso, coach_vista: true }).eq("client_id", clientId).eq("data", v.data)
+      : await supabase.from("risposte_note_esercizio").upsert({ client_id: clientId, exercise_id: v.exercise_id, data: v.data, risposta_coach: t, risposta_il: adesso });
+    if (error) { setInvio(false); setErrore("Non siamo riusciti a salvare, riprova 🫶🏻"); return; }
+    const citata = v.testo.replace(/\s+/g, " "); const breve = citata.length > 140 ? citata.slice(0, 140) + "…" : citata;
+    const dove = v.tipo === "giorno" ? `all'allenamento del ${dt(v.data)}` : `all'esercizio «${v.titolo}» del ${dt(v.data)}`;
+    try {
+      const { data: n } = await supabase.from("notifiche").insert({ client_id: clientId, tipo: "nota", messaggio: `Morgana ha risposto alla tua nota ${dove} ✨\n\nTu hai scritto: «${breve}»\n\n${t}`, stato: "inviata", coach_vista: true }).select("id").single();
+      const { data: msg } = await supabase.from("messaggi").insert({ client_id: clientId, mittente: "coach", testo: `Risposta alla tua nota ${dove} ✨\n«${breve}»\n\n${t}` }).select("id").single();
+      if (msg?.id) inviaPush({ evento: "messaggio", messaggio_id: msg.id });
+      else if (n?.id) inviaPush({ evento: "nota", notifica_id: n.id });
+    } catch (x) { /* la risposta è salvata comunque */ }
+    setInvio(false); setAperta(null); setTesto("");
+    await carica();
+  };
+  return (
+    <div className="space-y-2">
+      <button onClick={() => setAperto((a) => !a)} className="w-full py-2.5 rounded-xl text-sm font-medium" style={{ background: "#E1EEFB", color: "#27466D" }}>
+        {aperto ? "Chiudi lo storico note" : isAdmin ? "Note della cliente e commenti" : "Storico delle mie note"}
+      </button>
+      {aperto && (
+        <Card className="p-3 space-y-2">
+          {voci === null && <p className="text-xs text-slate-400">Caricamento...</p>}
+          {voci && voci.length === 0 && <p className="text-xs text-slate-500">{isAdmin ? "La cliente non ha ancora scritto note nel log." : "Non hai ancora scritto note nel log. Quando ne scriverai, le ritroverai qui con le risposte di Morgana 🫶🏻"}</p>}
+          {voci && voci.map((v) => (
+            <div key={v.k} className="rounded-xl border border-slate-100 px-3 py-2 space-y-1.5">
+              <div className="flex items-baseline justify-between gap-2">
+                <p className="text-[11px] font-semibold" style={{ color: "#27466D" }}>{v.titolo}</p>
+                <p className="text-[11px] text-slate-400 flex-shrink-0">{dt(v.data)}</p>
+              </div>
+              <p className="text-sm text-slate-700 whitespace-pre-wrap">{v.testo}</p>
+              {v.risposta && (
+                <div className="rounded-lg px-2.5 py-2" style={{ background: "#F5FAFE", border: "1px solid #C9E0F7" }}>
+                  <p className="text-[11px] font-semibold" style={{ color: "#3F78B3" }}>Morgana ✨</p>
+                  <p className="text-sm text-slate-700 whitespace-pre-wrap">{v.risposta}</p>
+                </div>
+              )}
+              {isAdmin && (aperta === v.k ? (
+                <div className="space-y-1.5">
+                  <textarea value={testo} onChange={(e) => setTesto(e.target.value)} rows={3} placeholder="Scrivi il tuo commento alla cliente…" className="w-full border border-slate-200 rounded-lg px-2 py-1.5 text-xs bg-white" />
+                  {errore && <p className="text-slate-800 text-[11px]">{errore}</p>}
+                  <div className="flex gap-2">
+                    <button onClick={() => rispondi(v)} disabled={invio || !testo.trim()} className="flex-1 bg-slate-800 text-white text-xs font-medium rounded-lg py-2 disabled:opacity-50">{invio ? "Invio..." : "Invia alla cliente"}</button>
+                    <button onClick={() => { setAperta(null); setTesto(""); setErrore(""); }} className="px-3 text-xs text-slate-500">Annulla</button>
+                  </div>
+                </div>
+              ) : (
+                <button onClick={() => { setAperta(v.k); setTesto(v.risposta || ""); setErrore(""); }} className="text-xs font-medium" style={{ color: "#3F78B3" }}>{v.risposta ? "Modifica il commento ›" : "Commenta ›"}</button>
+              ))}
+            </div>
+          ))}
+        </Card>
+      )}
+    </div>
+  );
+}
+
 function DiarioClienteHost({ clientId, isAdmin = false }) {
   const [storico, setStorico] = useState(false);
   if (storico) return (
@@ -5359,7 +5508,12 @@ function DiarioClienteHost({ clientId, isAdmin = false }) {
       <DiarioAllenamento clientId={clientId} isAdmin={isAdmin} />
     </div>
   );
-  return <DiarioClienteNuovo clientId={clientId} onStorico={() => setStorico(true)} etichettaStorico={isAdmin ? "Modifica programma e storico" : "Storico"} isAdmin={isAdmin} />;
+  return (
+    <div>
+      <div className="px-5 pt-4"><NoteLogStorico clientId={clientId} isAdmin={isAdmin} /></div>
+      <DiarioClienteNuovo clientId={clientId} onStorico={() => setStorico(true)} etichettaStorico={isAdmin ? "Modifica programma e storico" : "Storico"} isAdmin={isAdmin} />
+    </div>
+  );
 }
 
 function NotificheCliente({ client }) {
@@ -5885,7 +6039,7 @@ function ClientApp({ session, anteprima = null, onTornaCoach = null }) {
     { key: "home", label: "Home", icon: Home },
     { key: "notifiche", label: "Notifiche", icon: Bell, badge: nonLette },
     ...(client.nutrizione_attiva !== false || client.kcal_attivo !== false || client.seguita_da_nutrizionista ? [{ key: "kcal", label: client.seguita_da_nutrizionista ? "Nutrizione" : "Macros", icon: Apple }] : []),
-    ...(client.tipo_servizio !== "presenza" || client.log_visibile_cliente ? [{ key: "log", label: "Log allenamento", icon: Dumbbell }] : []),
+    ...(client.tipo_servizio !== "presenza" || client.log_visibile_cliente || client.gruppo_id ? [{ key: "log", label: "Log allenamento", icon: Dumbbell }] : []),
     ...(isOnlineNav ? [{ key: "checkin", label: "Check", icon: ClipboardList }] : []),
     ...(cicloAttivoPer(client, cicloImp) ? [{ key: "ciclo", label: "Il mio ciclo", icon: Droplets }] : []),
     { key: "progressi", label: "Progressi", icon: TrendingUp },
@@ -5923,7 +6077,8 @@ function ClientApp({ session, anteprima = null, onTornaCoach = null }) {
         {tab === "notifiche" && <NotificheCliente client={client} />}
         {tab === "chat" && <div className="px-5 pt-6 pb-24 space-y-4"><p className="text-lg font-semibold text-slate-800">Appunti con Morgana</p><AppuntiPagina clientId={client.id} ruolo="cliente" nomeCliente={client.nome} onLetti={() => { setChatNonLetti(0); contaChat(); }} /></div>}
         {tab === "log" && <><div className="px-5 pt-4"><RiepilogoSettimana client={client} /></div><DiarioClienteHost clientId={client.id} /></>}
-        {tab === "progressi" && <ClientProgress checkins={checkins} altezza={client.altezza_cm} sesso={client.sesso} eta={calcolaEta(client.data_nascita) ?? client.eta} obiettivo={client.obiettivo_attuale} obiettivoDal={client.obiettivo_dal} clientId={client.id} />}
+        {tab === "progressi" && client.gruppo_id && <div className="px-5 pt-6 pb-24 space-y-5"><h1 className="text-xl font-semibold text-slate-800">I tuoi progressi</h1><ProgressiCarichi clientId={client.id} /></div>}
+        {tab === "progressi" && !client.gruppo_id && <ClientProgress checkins={checkins} altezza={client.altezza_cm} sesso={client.sesso} eta={calcolaEta(client.data_nascita) ?? client.eta} obiettivo={client.obiettivo_attuale} obiettivoDal={client.obiettivo_dal} clientId={client.id} />}
         {(tab === "kcal" || tab === "nutrizione") && (client.nutrizione_attiva !== false || client.kcal_attivo !== false || client.seguita_da_nutrizionista) && (
           <div className="px-5 pt-6 pb-24">
             {(client.kcal_attivo === false || client.seguita_da_nutrizionista) && <div className="mb-4"><AcquaCliente clientId={client.id} /></div>}
@@ -7407,6 +7562,28 @@ function LezioniPacchetto({ client, onCompletato, altri = [] }) {
     setLezioni((prev) => prev.map((l) => (l.id === lezioneAggiornata.id ? lezioneAggiornata : l)));
   };
 
+  // Elimina una lezione non ancora svolta (di norma l'extra aggiunta per sbaglio): per il gruppo vale per tutte le clienti, e i numeri si riordinano
+  const eliminaLezione = async (l) => {
+    if (l.fatta || !pacchettoAttivo) return;
+    const conEvento = !!l.calendar_event_id;
+    if (!await confermaApp(`Eliminare la lezione ${l.numero}${altri.length ? " (anche per le altre clienti del gruppo)" : ""}?${conEvento ? " Verrà tolta anche dal calendario." : ""} Non si può annullare.`)) return;
+    try {
+      const sorelle = (await righeAltri(l)).map((x) => x.riga).filter((r) => !r.fatta);
+      const pacchetti = new Set();
+      for (const r of [l, ...sorelle]) {
+        pacchetti.add(r.pacchetto_id);
+        await supabase.from("lezioni_svolte").delete().eq("id", r.id);
+        if (r.calendar_event_id) await supabase.from("calendar_events").delete().eq("id", r.calendar_event_id);
+      }
+      for (const pid of pacchetti) {
+        if (!pid) continue;
+        const { data: rr } = await supabase.from("lezioni_svolte").select("id, numero").eq("pacchetto_id", pid).order("numero");
+        for (let i = 0; i < (rr || []).length; i++) if (rr[i].numero !== i + 1) await supabase.from("lezioni_svolte").update({ numero: i + 1 }).eq("id", rr[i].id);
+      }
+    } catch (e) { alert("Non sono riuscita a eliminare la lezione: riprova tra un attimo."); }
+    await carica();
+  };
+
   const aggiungiLezioneExtra = async () => {
     if (!pacchettoAttivo) return;
     const prossimoNumero = lezioni.length + 1;
@@ -7520,7 +7697,10 @@ function LezioniPacchetto({ client, onCompletato, altri = [] }) {
 
       <div className="space-y-2">
         {lezioni.map((l) => (
-          <RigaLezione key={l.id} lezione={l} client={client} onFattaCambiata={cambiaFatta} onSalvato={onRigaSalvata} />
+          <div key={l.id}>
+            <RigaLezione lezione={l} client={client} onFattaCambiata={cambiaFatta} onSalvato={onRigaSalvata} />
+            {!l.fatta && <button onClick={() => eliminaLezione(l)} className="block ml-auto mt-0.5 mr-1 text-[11px] text-slate-400 underline">Elimina questa lezione</button>}
+          </div>
         ))}
       </div>
       <button onClick={aggiungiLezioneExtra} className="w-full border border-dashed border-slate-300 text-slate-500 text-sm font-medium rounded-xl py-2.5">

@@ -213,8 +213,8 @@ function righeDa(testo, foods) {
 /* ------------------------------------------------------------------ */
 /* Finestra "A voce o a testo"                                         */
 /* ------------------------------------------------------------------ */
-export function VoceAggiungi({ clientId, isAdmin, date, meal, foods, onChiudi, onFatto }) {
-  const [testo, setTesto] = useState("");
+export function VoceAggiungi({ clientId, isAdmin, date, meal, foods, onChiudi, onFatto, testoIniziale = "", daFoto = false }) {
+  const [testo, setTesto] = useState(testoIniziale || "");
   const [ascolto, setAscolto] = useState(false);
   const [errMic, setErrMic] = useState("");
   const [righe, setRighe] = useState(null);
@@ -277,6 +277,8 @@ export function VoceAggiungi({ clientId, isAdmin, date, meal, foods, onChiudi, o
     setRighe(r);
     setAperti({});
   };
+
+  useEffect(() => { if (testoIniziale) interpreta(); }, []); // dalla foto del piatto: parte subito l'interpretazione
 
   const cambiaRiga = (id, patch) => setRighe((rs) => rs.map((r) => (r.id === id ? { ...r, ...patch } : r)));
   const scegliFood = (r, fid) => {
@@ -351,7 +353,7 @@ export function VoceAggiungi({ clientId, isAdmin, date, meal, foods, onChiudi, o
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h3 className="text-lg font-semibold" style={{ color: "#27466D" }}>Ho capito questo ✨</h3>
-                <p className="text-xs mt-1" style={{ color: "#7a8da3" }}>Controlla alimenti e quantità, poi aggiungi a {nomePasto}.</p>
+                <p className="text-xs mt-1" style={{ color: "#7a8da3" }}>{daFoto ? "Dalla foto: alimenti e grammi sono stime, controllali e correggili prima di aggiungere a " : "Controlla alimenti e quantità, poi aggiungi a "}{nomePasto}.</p>
               </div>
               <button onClick={() => { ferma(); onChiudi(); }} className="flex-shrink-0" style={{ color: "#7a8da3" }}><X size={20} /></button>
             </div>

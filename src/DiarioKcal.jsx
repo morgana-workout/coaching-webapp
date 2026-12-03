@@ -335,6 +335,8 @@ function DiarioGiorno({ clientId, isAdmin, date, setDate, foods, vociGiorno, voc
   const [salvaPasto, setSalvaPasto] = useState(null); // { meal, voci }
   const [mostraTotali, setMostraTotali] = useState(false);
   const [voceMeal, setVoceMeal] = useState(null); // inserimento a voce
+  const [fotoPiatto, setFotoPiatto] = useState(null); // { meal, file } foto del piatto in analisi
+  const [voceTesto, setVoceTesto] = useState(""); // testo proposto dalla foto
   const [completa, setCompleta] = useState(null); // voce da completare
   const totaleManuale = vociGiorno.find((v) => v.pasto === "totale");
 
@@ -458,7 +460,8 @@ function DiarioGiorno({ clientId, isAdmin, date, setDate, foods, vociGiorno, voc
           onChiudi={() => setScelta(null)}
           onAlimento={() => { const m = scelta.meal; setScelta(null); setSheet({ meal: m }); }}
           onPasto={async (p) => { const m = scelta.meal; setScelta(null); await inserisciPasto(p, { clientId, date, meal: m, isAdmin }); onCambiato(); }}
-          onVoce={() => { const m = scelta.meal; setScelta(null); setVoceMeal(m); }}
+          onVoce={() => { const m = scelta.meal; setScelta(null); setVoceTesto(""); setVoceMeal(m); }}
+          onFoto={(file) => { const m = scelta.meal; setScelta(null); setFotoPiatto({ meal: m, file }); }}
           onRicetta={(r) => { const m = scelta.meal; setScelta(null); setRicettaDa({ r, meal: m }); }} />
       )}
       {ricettaDa && (
@@ -469,9 +472,13 @@ function DiarioGiorno({ clientId, isAdmin, date, setDate, foods, vociGiorno, voc
         <SalvaPastoModal voci={salvaPasto.voci} meal={salvaPasto.meal} clientId={clientId} isAdmin={isAdmin}
           onChiudi={() => setSalvaPasto(null)} onSalvato={() => { setSalvaPasto(null); onCambiato(); }} />
       )}
+      {fotoPiatto && (
+        <AnalisiFotoPiatto file={fotoPiatto.file} onChiudi={() => setFotoPiatto(null)}
+          onTesto={(t) => { const m = fotoPiatto.meal; setFotoPiatto(null); setVoceTesto(t); setVoceMeal(m); }} />
+      )}
       {voceMeal && (
-        <VoceAggiungi clientId={clientId} isAdmin={isAdmin} date={date} meal={voceMeal} foods={foods}
-          onChiudi={() => setVoceMeal(null)} onFatto={() => { setVoceMeal(null); onCambiato(); }} />
+        <VoceAggiungi key={voceTesto || "v"} clientId={clientId} isAdmin={isAdmin} date={date} meal={voceMeal} foods={foods} testoIniziale={voceTesto} daFoto={!!voceTesto}
+          onChiudi={() => { setVoceMeal(null); setVoceTesto(""); }} onFatto={() => { setVoceMeal(null); setVoceTesto(""); onCambiato(); }} />
       )}
       {completa && (
         <CompletaVoce voce={completa} clientId={clientId} isAdmin={isAdmin}
@@ -700,6 +707,107 @@ function eanValido(c) {
   const somma = cifre.reverse().reduce((a, x, i) => a + x * (i % 2 === 0 ? 3 : 1), 0);
   return (10 - (somma % 10)) % 10 === ctrl;
 }
+// Libreria di lettura caricata solo al bisogno, con una seconda fonte se la prima non risponde
+async function caricaZXing() {
+  if (window.ZXing) return window.ZXing;
+  const fonti = ["https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js", "https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"];
+  for (const src of fonti) {
+    try { await new Promise((ok, ko) => { const sc = document.createElement("script"); sc.src = src; sc.onload = ok; sc.onerror = ko; document.head.appendChild(sc); }); if (window.ZXing) return window.ZXing; } catch (e) { /* prossima fonte */ }
+  }
+  throw new Error("lettore non disponibile");
+}
+// Legge il codice da una FOTO scattata con la fotocamera del telefono (a fuoco e ad alta risoluzione: molto più affidabile dell'inquadratura dal vivo)
+async function codiceDaFoto(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((ok, ko) => { const i = new Image(); i.onload = () => ok(i); i.onerror = ko; i.src = url; });
+    // versioni dell'immagine: intera, ridotta, e ruotata (se il codice è in verticale)
+    const versioni = [];
+    for (const lato of [2000, 1200]) {
+      for (const rot of [0, 90]) {
+        const sc = Math.min(1, lato / Math.max(img.naturalWidth, img.naturalHeight));
+        const w = Math.round(img.naturalWidth * sc), h = Math.round(img.naturalHeight * sc);
+        const cv = document.createElement("canvas");
+        cv.width = rot ? h : w; cv.height = rot ? w : h;
+        const cx = cv.getContext("2d");
+        if (rot) { cx.translate(cv.width, 0); cx.rotate(Math.PI / 2); }
+        cx.fillStyle = "#fff"; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(img, 0, 0, w, h);
+        versioni.push(cv);
+      }
+    }
+    if ("BarcodeDetector" in window) {
+      const det = new window.BarcodeDetector({ formats: ["ean_13", "ean_8", "upc_a", "upc_e"] });
+      for (const cv of versioni) { try { const r = await det.detect(cv); for (const x of r) { const c = String(x.rawValue || "").replace(/\D/g, ""); if (eanValido(c)) return c; } } catch (e) { /* prossima */ } }
+    }
+    const Z = await caricaZXing();
+    const hints = new Map();
+    hints.set(Z.DecodeHintType.POSSIBLE_FORMATS, [Z.BarcodeFormat.EAN_13, Z.BarcodeFormat.EAN_8, Z.BarcodeFormat.UPC_A, Z.BarcodeFormat.UPC_E]);
+    hints.set(Z.DecodeHintType.TRY_HARDER, true);
+    for (const cv of versioni) {
+      try {
+        const lum = new Z.HTMLCanvasElementLuminanceSource(cv);
+        const bmp = new Z.BinaryBitmap(new Z.HybridBinarizer(lum));
+        const r = new Z.MultiFormatReader(); r.setHints(hints);
+        const c = String(r.decode(bmp).getText() || "").replace(/\D/g, "");
+        if (eanValido(c)) return c;
+      } catch (e) { /* prossima */ }
+    }
+    return null;
+  } finally { URL.revokeObjectURL(url); }
+}
+// Riduce la foto (più veloce da inviare) e la manda al servizio che riconosce gli alimenti
+async function riduciFoto(file, lato = 1024) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((ok, ko) => { const i = new Image(); i.onload = () => ok(i); i.onerror = ko; i.src = url; });
+    const sc = Math.min(1, lato / Math.max(img.naturalWidth, img.naturalHeight));
+    const cv = document.createElement("canvas");
+    cv.width = Math.round(img.naturalWidth * sc); cv.height = Math.round(img.naturalHeight * sc);
+    cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+    return cv.toDataURL("image/jpeg", 0.8).split(",")[1];
+  } finally { URL.revokeObjectURL(url); }
+}
+function AnalisiFotoPiatto({ file, onTesto, onChiudi }) {
+  const [msg, setMsg] = useState("");
+  useEffect(() => {
+    let vivo = true;
+    (async () => {
+      try {
+        const immagine = await riduciFoto(file);
+        const { data: { session } } = await supabase.auth.getSession();
+        const { data, error } = await supabase.functions.invoke("analizza-piatto", { body: { immagine, mime: "image/jpeg" }, headers: session ? { Authorization: `Bearer ${session.access_token}` } : {} });
+        if (!vivo) return;
+        if (error || !data) { setMsg("Non riesco ad analizzare la foto ora 🫶🏻 Riprova tra poco, oppure racconta il pasto a voce o a testo."); return; }
+        if (data.errore === "non_configurato") { setMsg("La foto del piatto non è ancora attiva ✨ Intanto puoi raccontare il pasto a voce o a testo."); return; }
+        if (data.errore === "limite") { setMsg("Per oggi la lettura delle foto ha raggiunto il limite 🫶🏻 Riprova più tardi, oppure racconta il pasto a voce o a testo."); return; }
+        if (data.errore) { setMsg("Non riesco ad analizzare la foto ora 🫶🏻 Riprova tra poco, oppure racconta il pasto a voce o a testo."); return; }
+        const lista = data.alimenti || [];
+        if (!lista.length) { setMsg("Non vedo cibo in questa foto 🫶🏻 Prova con una foto più vicina e con più luce, oppure racconta il pasto a voce o a testo."); return; }
+        onTesto(lista.map((a) => `${a.grammi} grammi di ${a.nome}`).join(", "));
+      } catch (e) { if (vivo) setMsg("Non riesco a leggere la foto 🫶🏻 Riprova, oppure racconta il pasto a voce o a testo."); }
+    })();
+    return () => { vivo = false; };
+  }, []);
+  return (
+    <div className="fixed inset-0 z-[70] bg-black/50 flex items-center justify-center p-4">
+      <div className="bg-white rounded-2xl w-full max-w-sm p-5 space-y-3 text-center">
+        {!msg ? (
+          <>
+            <p className="font-semibold" style={{ color: "#27466D" }}>Guardo il piatto…</p>
+            <div className="mx-auto w-8 h-8 rounded-full border-4 animate-spin" style={{ borderColor: "#C9E0F7", borderTopColor: "#27466D" }} />
+            <p className="text-xs" style={{ color: "#7a8da3" }}>La foto viene analizzata da un servizio esterno e non viene salvata nell'app. Alimenti e grammi saranno stime: li potrai correggere.</p>
+            <button onClick={onChiudi} className="text-xs text-slate-400">Annulla</button>
+          </>
+        ) : (
+          <>
+            <p className="text-sm text-slate-700">{msg}</p>
+            <button onClick={onChiudi} className="w-full text-white text-sm font-semibold rounded-xl py-2.5" style={{ background: "#27466D" }}>Ok</button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
 function ScannerBarcode({ onCodice, onChiudi }) {
   const videoRef = React.useRef(null);
   const trackRef = React.useRef(null);
@@ -708,6 +816,17 @@ function ScannerBarcode({ onCodice, onChiudi }) {
   const [torcia, setTorcia] = useState(false);
   const [torciaOk, setTorciaOk] = useState(false);
   const [letto, setLetto] = useState("");
+  const [lettura, setLetturaFoto] = useState("");
+  const daFoto = async (e) => {
+    const file = e.target.files && e.target.files[0]; e.target.value = "";
+    if (!file) return;
+    setLetturaFoto("Leggo la foto…");
+    try {
+      const c = await codiceDaFoto(file);
+      if (c) { try { navigator.vibrate && navigator.vibrate(60); } catch (x) { /* ok */ } onCodice(c); }
+      else setLetturaFoto("Non riesco a leggere il codice da questa foto 🫶🏻 Riprova più vicino, con buona luce e le barre dritte e a fuoco, oppure scrivi il numero qui sotto.");
+    } catch (x) { setLetturaFoto("Non riesco a leggere la foto ora: riprova, oppure scrivi il numero qui sotto 🫶🏻"); }
+  };
   useEffect(() => {
     let attivo = true; let stream = null; let controlli = null; let timer = null;
     let ultimo = ""; let volte = 0;
@@ -734,8 +853,7 @@ function ScannerBarcode({ onCodice, onChiudi }) {
           }, 200);
         } else {
           // lettore compatibile caricato solo al bisogno (nessuna installazione): libreria ZXing da CDN
-          if (!window.ZXing) await new Promise((ok, ko) => { const sc = document.createElement("script"); sc.src = "https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js"; sc.onload = ok; sc.onerror = ko; document.head.appendChild(sc); });
-          const Z = window.ZXing;
+          const Z = await caricaZXing();
           const hints = new Map();
           hints.set(Z.DecodeHintType.POSSIBLE_FORMATS, [Z.BarcodeFormat.EAN_13, Z.BarcodeFormat.EAN_8, Z.BarcodeFormat.UPC_A, Z.BarcodeFormat.UPC_E]);
           hints.set(Z.DecodeHintType.TRY_HARDER, true);
@@ -760,6 +878,11 @@ function ScannerBarcode({ onCodice, onChiudi }) {
         <p className="text-[11px] text-slate-500">Tieni il codice dentro il riquadro, ben fermo e a circa 15 cm. {letto ? `Letto ${letto}: lo controllo…` : "Se è buio accendi la luce."}</p>
         {torciaOk && <button onClick={accendi} className="w-full py-2 rounded-lg text-xs font-semibold" style={{ border: "1.5px solid #C9E0F7", color: "#27466D" }}>{torcia ? "Spegni la luce" : "Accendi la luce"}</button>}
         {errore && <p className="text-xs text-slate-600">{errore}</p>}
+        <label className="block w-full py-2.5 rounded-xl text-sm font-semibold text-center cursor-pointer text-white" style={{ background: "#27466D" }}>
+          Scatta una foto al codice
+          <input type="file" accept="image/*" capture="environment" onChange={daFoto} className="hidden" />
+        </label>
+        {lettura && <p className="text-xs text-slate-600">{lettura}</p>}
         <div className="flex gap-2">
           <input value={manuale} onChange={(e) => setManuale(e.target.value.replace(/\D/g, ""))} inputMode="numeric" placeholder="Oppure scrivi il numero" className="flex-1 border border-slate-200 rounded-lg px-3 py-2 text-sm" />
           <button onClick={() => okManuale ? onCodice(manuale) : alert("Il numero non sembra corretto: controlla le cifre sotto le barre ✨")} className="px-3 rounded-lg text-sm text-white" style={{ background: "#27466D" }}>Cerca</button>
