@@ -17187,6 +17187,46 @@ function FeedCoach({ onSelect, aperto = true, setAperto }) {
   );
 }
 
+// Dal pannello coach: sceglie una cliente del gruppo Bulb e apre l'app come la vede lei (solo per guardare)
+function VistaGruppoBulb() {
+  const [aperto, setAperto] = useState(false);
+  const [membri, setMembri] = useState(null);
+  const [scelta, setScelta] = useState(null);
+  useEffect(() => {
+    if (!aperto || membri !== null) return;
+    supabase.from("clients").select("*").not("gruppo_id", "is", null).eq("archiviato", false).order("nome").then(({ data }) => setMembri(data || []), () => setMembri([]));
+  }, [aperto]);
+  const chiudi = () => { setAperto(false); setScelta(null); };
+  return (
+    <>
+      <button onClick={() => setAperto(true)} className="text-sky-600 text-xs font-medium">Vista gruppo Bulb</button>
+      {aperto && createPortal(
+        <div className="fixed inset-0 z-[90] bg-slate-200 flex flex-col">
+          <div className="flex-shrink-0 bg-slate-100 text-slate-900 text-xs px-4 py-2 flex items-center justify-between gap-3">
+            <span>{scelta ? `Anteprima di ${scelta.nome}: guarda soltanto, quello che inserisci qui finisce nei suoi dati.` : "Scegli una cliente del gruppo Bulb"}</span>
+            <span className="flex gap-2 flex-shrink-0">
+              {scelta && <button onClick={() => setScelta(null)} className="bg-white border border-slate-300 rounded-lg px-3 py-1 font-medium">Cambia</button>}
+              <button onClick={chiudi} className="bg-white border border-slate-300 rounded-lg px-3 py-1 font-medium">Esci</button>
+            </span>
+          </div>
+          {!scelta ? (
+            <div className="p-5 space-y-2 max-w-sm mx-auto w-full">
+              {membri === null && <p className="text-sm text-slate-500">Caricamento...</p>}
+              {membri && membri.length === 0 && <p className="text-sm text-slate-500">Nessuna cliente nel gruppo Bulb.</p>}
+              {(membri || []).map((m) => (
+                <button key={m.id} onClick={() => setScelta(m)} className="w-full bg-white border border-slate-200 rounded-xl px-4 py-3 text-left text-sm font-medium text-slate-700">{m.nome} {m.cognome || ""}</button>
+              ))}
+            </div>
+          ) : (
+            <div className="flex-1 min-h-0 [&>div]:!h-full"><ClientApp key={scelta.id} session={null} anteprima={scelta} /></div>
+          )}
+        </div>,
+        document.body
+      )}
+    </>
+  );
+}
+
 function AdminApp({ onVistaCliente }) {
   const [clients, setClients] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
@@ -17225,6 +17265,7 @@ function AdminApp({ onVistaCliente }) {
       <div className="flex items-center justify-between px-6 pt-5 max-w-3xl mx-auto">
         <div className="flex items-center gap-2"><img src={logoApp()} alt="MorGainz" className={ePeriodoNatale() ? "h-14 w-auto" : "h-11 w-auto"} /><span className="text-slate-400 text-xs font-medium tracking-wide">PANNELLO COACH</span></div>
         <div className="flex items-center gap-4">
+          <VistaGruppoBulb />
           {onVistaCliente && <button onClick={onVistaCliente} className="text-sky-600 text-xs font-medium">Vista cliente</button>}
           <button onClick={() => supabase.auth.signOut()} className="text-slate-400 flex items-center gap-1 text-xs"><LogOut size={14} /> Esci</button>
         </div>
