@@ -412,7 +412,18 @@ const VOCI_CONSENSI = [
 // Cliente: interruttori sì/no per i consensi privacy (si salvano subito).
 // posizione="alto": in cima alla home finché non ha risposto a tutte le voci, poi sparisce.
 // posizione="basso": solo il lucchetto in fondo alla home, per modificare le scelte in futuro.
+// Conta le aperture dell'app (una per sessione) per decidere dove mostrare i consensi:
+// in alto nelle prime 3 aperture, poi in fondo alla home.
+function apertureConsensi(clientId) {
+  const k = "consensi_aperture_" + clientId, f = "consensi_sessione_" + clientId;
+  try {
+    let n = parseInt(localStorage.getItem(k) || "0", 10) || 0;
+    if (!sessionStorage.getItem(f)) { n += 1; localStorage.setItem(k, String(n)); sessionStorage.setItem(f, "1"); }
+    return n;
+  } catch (e) { return 1; }
+}
 function ConsensiCliente({ client, posizione = "basso", forzaApri = false }) {
+  const [aperture] = useState(() => apertureConsensi(client.id));
   const [riga, setRiga] = useState(undefined);
   const [aperto, setAperto] = useState(false);
   const [errore, setErrore] = useState("");
@@ -463,7 +474,7 @@ function ConsensiCliente({ client, posizione = "basso", forzaApri = false }) {
     if (grazie) return (
       <Card className="p-4"><p className="text-sm text-slate-700">Grazie, è tutto salvato ✨ Puoi cambiare idea quando vuoi dal 🔒 in fondo a questa pagina.</p></Card>
     );
-    if (!mancano) return null;
+    if (!mancano || aperture > 3) return null;
     return (
       <Card className="p-4 space-y-3">
         <div>
@@ -476,7 +487,16 @@ function ConsensiCliente({ client, posizione = "basso", forzaApri = false }) {
   }
 
   // posizione "basso": solo a scelte completate (prima, il riquadro sta in alto)
-  if (mancano) return null;
+  if (mancano && aperture <= 3) return null;
+  if (mancano) return (
+    <Card className="p-4 space-y-3">
+      <div>
+        <p className="text-sm font-semibold text-slate-800"><Ic n="lock"/> Privacy e consensi</p>
+        <p className="text-xs text-slate-500 mt-0.5">I tuoi dati sono tuoi: decidi tu cosa può vedere e usare Morgana. Ci metti un minuto e puoi cambiare idea quando vuoi 🫶🏻</p>
+      </div>
+      {voci}
+    </Card>
+  );
   const mostra = aperto || forzaApri;
   if (!mostra) return (
     <button onClick={() => setAperto(true)} className="w-full text-center text-xs py-1" style={{ color: "#7a8da3" }}><Ic n="lock"/> Privacy e consensi</button>
@@ -1138,8 +1158,6 @@ function ClientHome({ client, onAggiornato, menu = [], onApri, lezioneProssima =
         </Card>
       )}
 
-      {isBulb && client.gruppo_id && <ProgrammaLezioniGruppo client={client} />}
-
       {isBulb && !pacchettoSingolo && (
         <Card className="px-3.5 py-3">
           <span className="text-slate-500 text-xs uppercase tracking-wide font-medium">Il tuo pacchetto</span>
@@ -1180,6 +1198,8 @@ function ClientHome({ client, onAggiornato, menu = [], onApri, lezioneProssima =
           })()}
         </Card>
       )}
+
+      {isBulb && client.gruppo_id && <ProgrammaLezioniGruppo client={client} />}
 
       {client.stato_pacchetto === "in scadenza" && (
         <div className="flex items-center gap-2 bg-slate-100 border border-slate-200 text-slate-700 rounded-xl px-4 py-3 text-sm">
