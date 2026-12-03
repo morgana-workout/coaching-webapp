@@ -15719,7 +15719,7 @@ function CardMembroGruppo({ cl, gruppoNome, onToglila, onApri, onCambiato, modoV
         </div>
         <textarea value={note} onChange={(e) => setNote(e.target.value)} onBlur={() => note !== (cl.note_particolari || "") && salva({ note_particolari: note.trim() || null })} rows={2} placeholder="Note particolari (infortuni, limiti, cose da ricordare in sala)…" className="w-full mt-2 text-xs bg-white border border-slate-200 rounded-lg px-2 py-1.5 text-slate-700" />
       </div>
-      <div className="px-3 pt-2 space-y-2"><RestrizioniCliente clientId={cl.id} /><ScarichiCliente clientId={cl.id} /></div>
+      <div className="px-3 pt-2 space-y-2"><AnteprimaCliente client={cl} /><RestrizioniCliente clientId={cl.id} /><ScarichiCliente clientId={cl.id} /></div>
       <div className="px-1 py-1"><DiarioClienteHost clientId={cl.id} isAdmin /></div>
       <div className="px-3 pb-3 space-y-2">
         <div className="flex gap-2">
