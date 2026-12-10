@@ -877,9 +877,9 @@ function RiepilogoSettimana({ client }) {
         mostraKcal ? supabase.from("kcal_voci").select("data").eq("client_id", client.id).gte("data", da).limit(2000) : { data: [] },
         mostraLog ? supabase.from("training_days").select("id, scheda_archiviata").eq("client_id", client.id) : { data: [] },
       ]);
-      setR({ all: new Set((t.data || []).map((x) => x.data)).size, diario: new Set((k.data || []).map((x) => x.data)).size, previsti: (g.data || []).filter((d) => !d.scheda_archiviata).length });
+      setR({ all: new Set((t.data || []).map((x) => x.data)).size, diario: new Set((k.data || []).map((x) => x.data)).size, previsti: Number(client.allenamenti_settimana) || (g.data || []).filter((d) => !d.scheda_archiviata).length });
     })();
-  }, [client.id, mostraLog, mostraKcal]);
+  }, [client.id, mostraLog, mostraKcal, client.allenamenti_settimana]);
   if (!r || (!mostraLog && !mostraKcal)) return null;
   // Solo il numero degli allenamenti fatti; se mancano, quanti ne restano per completare la settimana
   const fatti = mostraLog ? r.all : 0;
@@ -2313,6 +2313,8 @@ function AderenzaAllenamenti({ clientId }) {
     (async () => {
       try {
         const { data: giorni } = await supabase.from("training_days").select("id, nome, created_at, scheda_archiviata").eq("client_id", clientId);
+        let volteSett = null; // allenamenti a settimana indicati nei dati cliente: valgono per il programma attuale
+        try { const { data: cf } = await supabase.from("clients").select("allenamenti_settimana").eq("id", clientId).maybeSingle(); volteSett = Number(cf?.allenamenti_settimana) || null; } catch (e) { /* colonna assente: si usano i giorni del programma */ }
         const righe = await leggiTutto(() => supabase.from("training_entries").select("data, kg, ripetizioni, completata, training_exercises(training_day_id)").eq("client_id", clientId).order("data").order("id"));
         if (!vivo) return;
         const lun = (ds) => { const d = new Date(`${ds}T12:00:00`); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return formatDataLocale(d); };
@@ -2339,6 +2341,7 @@ function AderenzaAllenamenti({ clientId }) {
           const c = g.created_at ? g.created_at.slice(0, 10) : null;
           if (c && (!p.inizio || c < p.inizio)) p.inizio = c;
         });
+        if (volteSett && prog[""]) prog[""].giorni = volteSett;
         const lista = Object.values(prog).map((p) => ({ ...p, inizio: [p.inizio, primaData[p.lab]].filter(Boolean).sort()[0] || null })).filter((p) => p.inizio).sort((a, b) => a.inizio.localeCompare(b.inizio));
         if (!lista.length) { setDati({ vuoto: true }); return; }
         lista.forEach((p, i) => {
@@ -3984,8 +3987,9 @@ function GiornoAllenamento({ clientId, giorno, onGiornoRinominato, libreriaVideo
                   ) : es.note && <p className="text-slate-600 text-xs mt-0.5 whitespace-pre-wrap">{es.note}</p>}
                   <div className="flex gap-3 items-center">
                     {(es.esecuzione || isAdmin) && <button onClick={() => setPrepAperti({ ...prepAperti, [es.id]: !prepAperti[es.id] })} className="text-sky-600 text-[11px] font-medium mt-1">{prepAperti[es.id] ? "▲ Chiudi esecuzione" : "▼ Esecuzione"}</button>}
-                    {info && <button onClick={() => setInfoEs(info)} className="text-sky-600 text-[11px] font-medium mt-1">{info.video_url ? "▶ Video" : "ℹ︎ Tecnica"}</button>}
+                    {info && <button onClick={() => setInfoEs(info)} className="text-sky-600 text-[11px] font-medium mt-1">{info.video_url ? "▶ Video" : "ℹ︎ Tecnica"}{isAdmin ? ` · ${info.nome}` : ""}</button>}
                   </div>
+                  {isAdmin && libreriaVideo.length > 0 && <ScegliVideo nome={es.nome} libreria={libreriaVideo} onCambiato={carica} />}
                   {prepAperti[es.id] && (isAdmin ? (
                     <textarea defaultValue={es.esecuzione || ""} rows={3} placeholder="Come si esegue (si apre alla cliente, senza video)"
                       onBlur={(e) => { if ((e.target.value || "") !== (es.esecuzione || "")) aggiornaEsercizioCampo(es.id, "esecuzione", e.target.value.trim() || null); }}
@@ -4162,6 +4166,15 @@ function BloccoPreparazione({ clientId, isAdmin, libreriaVideo = [] }) {
   if (righe === null || (righe.length === 0 && !isAdmin)) return null;
   const aggiorna = async (id, campo, valore) => { await supabase.from("training_exercises").update({ [campo]: valore }).eq("id", id); carica(); };
   const elimina = async (id) => { if (!await confermaApp("Eliminare questa riga?")) return; await supabase.from("training_exercises").delete().eq("id", id); carica(); };
+  const muovi = async (id, dir) => {
+    const mob = righe.filter((x) => x.tipo === "mobilita");
+    const i = mob.findIndex((x) => x.id === id), j = i + dir;
+    if (i < 0 || j < 0 || j >= mob.length) return;
+    const nuovo = [...mob]; [nuovo[i], nuovo[j]] = [nuovo[j], nuovo[i]];
+    setRighe(nuovo);
+    await Promise.all(nuovo.map((e, k) => supabase.from("training_exercises").update({ ordine: k + 1 }).eq("id", e.id)));
+    carica();
+  };
   const aggiungi = async () => {
     if (!nome.trim()) return;
     await supabase.from("training_exercises").insert({ client_id: clientId, training_day_id: null, nome: nome.trim(), note: note.trim() || null, esecuzione: esec.trim() || null, tipo, ordine: righe.length + 1 });
@@ -4182,10 +4195,16 @@ function BloccoPreparazione({ clientId, isAdmin, libreriaVideo = [] }) {
             if (gruppo.length === 0) return null;
             return (
               <div key={t}>
-                {gruppo.map((es) => {
+                {gruppo.map((es, idx) => {
                   const info = trovaEsercizioVideo(es.nome, libreriaVideo);
                   return (
                     <div key={es.id} className="flex items-start gap-2 py-1.5 border-t border-teal-100 first:border-0">
+                      {isAdmin && gruppo.length > 1 && (
+                        <div className="flex flex-col flex-shrink-0 text-slate-300">
+                          <button onClick={() => muovi(es.id, -1)} disabled={idx === 0} className="text-[10px] leading-none px-1 disabled:opacity-30">▲</button>
+                          <button onClick={() => muovi(es.id, 1)} disabled={idx === gruppo.length - 1} className="text-[10px] leading-none px-1 disabled:opacity-30">▼</button>
+                        </div>
+                      )}
                       <div className="flex-1 min-w-0">
                         {isAdmin ? <EsercizioNome id={es.id} nome={es.nome} onSaved={carica} /> : <p className="font-medium text-slate-800 text-sm">{es.nome}</p>}
                         {isAdmin ? (
@@ -4195,8 +4214,9 @@ function BloccoPreparazione({ clientId, isAdmin, libreriaVideo = [] }) {
                         ) : es.note && <p className="text-slate-600 text-xs mt-0.5 whitespace-pre-wrap">{es.note}</p>}
                         <div className="flex gap-3 items-center">
                           {(es.esecuzione || isAdmin) && <button onClick={() => setAperti({ ...aperti, [es.id]: !aperti[es.id] })} className="text-sky-600 text-[11px] font-medium mt-1">{aperti[es.id] ? "▲ Chiudi esecuzione" : "▼ Esecuzione"}</button>}
-                          {info && <button onClick={() => setInfoEs(info)} className="text-sky-600 text-[11px] font-medium mt-1">{info.video_url ? "▶ Video" : "ℹ︎ Tecnica"}</button>}
+                          {info && <button onClick={() => setInfoEs(info)} className="text-sky-600 text-[11px] font-medium mt-1">{info.video_url ? "▶ Video" : "ℹ︎ Tecnica"}{isAdmin ? ` · ${info.nome}` : ""}</button>}
                         </div>
+                        {isAdmin && libreriaVideo.length > 0 && <ScegliVideo nome={es.nome} libreria={libreriaVideo} onCambiato={carica} />}
                         {aperti[es.id] && (isAdmin ? (
                           <textarea defaultValue={es.esecuzione || ""} rows={3} placeholder="Come si esegue (si apre alla cliente, senza video)"
                             onBlur={(e) => { if ((e.target.value || "") !== (es.esecuzione || "")) aggiorna(es.id, "esecuzione", e.target.value.trim() || null); }}
@@ -9459,6 +9479,14 @@ function AdminClientDetail({ clientId, onBack, onChanged }) {
               <option value="sedentario">Sedentario (meno di 5.000 passi/giorno)</option>
               <option value="intermedio">Intermedio (circa 8.000 passi/giorno)</option>
               <option value="attivo">Attivo (oltre 10.000 passi/giorno)</option>
+            </select>
+          </div>
+          <div className="col-span-2">
+            <label className="text-slate-400 text-xs">Allenamenti a settimana (se vuoto: tanti quanti i giorni del programma)</label>
+            <select defaultValue={client.allenamenti_settimana || ""} onBlur={(e) => salvaCliente({ allenamenti_settimana: e.target.value ? Number(e.target.value) : null })}
+              className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm mt-1">
+              <option value="">Come i giorni del programma</option>
+              {[1, 2, 3, 4, 5, 6, 7].map((n) => <option key={n} value={n}>{n} {n === 1 ? "volta" : "volte"} a settimana</option>)}
             </select>
           </div>
           <div className="col-span-2">
@@ -17207,6 +17235,171 @@ function FeedCoach({ onSelect, aperto = true, setAperto }) {
   );
 }
 
+// Coach: recap degli allenamenti di tutte le clienti (progressione dei carichi, note sugli esercizi e sull'allenamento)
+function RecapAllenamenti() {
+  const apriCliente = React.useContext(ApriClienteCtx);
+  const [aperto, setAperto] = useState(false);
+  const [modo, setModo] = useState("ultimo"); // "ultimo" | "sett"
+  const [dati, setDati] = useState(null);
+  const [errore, setErrore] = useState("");
+  const fmtD = (d) => (d ? d.split("-").reverse().slice(0, 2).join("/") : "");
+  const fmtKg = (n) => String(Math.round(n * 100) / 100).replace(".", ",");
+  useEffect(() => {
+    if (!aperto) return;
+    let vivo = true;
+    (async () => {
+      try {
+        const oggi = new Date();
+        const da = new Date(oggi); da.setDate(da.getDate() - 70);
+        const daS = formatDataLocale(da);
+        const { data: cls } = await supabase.from("clients").select("id, nome, cognome, allenamenti_settimana, archiviato").eq("archiviato", false);
+        const { data: giorni } = await supabase.from("training_days").select("id, client_id, nome, scheda_archiviata");
+        const righe = await leggiTutto(() => supabase.from("training_entries").select("client_id, exercise_id, data, kg, ripetizioni, note, numero_serie, completata, motivo_calo, training_exercises(nome, tipo, training_day_id)").gte("data", daS).order("data").order("id"));
+        const { data: note } = await supabase.from("note_allenamento").select("client_id, data, nota").gte("data", daS);
+        let cambi = [], scar = [];
+        try { const r = await supabase.from("cambi_palestra").select("client_id, dal, tipo"); cambi = r.data || []; } catch (e) { /* ignora */ }
+        try { const r = await supabase.from("scarichi").select("client_id, dal, al"); scar = r.data || []; } catch (e) { /* ignora */ }
+        if (!vivo) return;
+        setDati({ cls: cls || [], giorni: giorni || [], righe, note: note || [], cambi, scar, oggi: formatDataLocale(oggi) });
+      } catch (e) { if (vivo) setErrore("Non riesco a caricare i dati, riprova tra un attimo."); }
+    })();
+    return () => { vivo = false; };
+  }, [aperto]);
+
+  const calcolo = React.useMemo(() => {
+    if (!dati) return null;
+    const { cls, giorni, righe, note, cambi, scar, oggi } = dati;
+    const nomeGiorno = {}; giorni.forEach((g) => { nomeGiorno[g.id] = g; });
+    const d7 = new Date(`${oggi}T12:00:00`); d7.setDate(d7.getDate() - 6); const inizio7 = formatDataLocale(d7);
+    const rip = (v) => { const n = parseFloat(String(v ?? "").replace(",", ".")); return n > 0 ? n : 0; };
+    const lista = cls.map((c) => {
+      const mie = righe.filter((r) => r.client_id === c.id && r.training_exercises && r.training_exercises.tipo !== "mobilita" && r.training_exercises.tipo !== "attivazione");
+      const altra = new Set(cambi.filter((x) => x.client_id === c.id).map((x) => x.dal));
+      const inScar = (d) => scar.some((x) => x.client_id === c.id && d >= x.dal && d <= x.al);
+      // per esercizio e data: serie, carico massimo, ripetizioni a quel carico, note
+      const es = {};
+      mie.forEach((r) => {
+        const nome = r.training_exercises.nome; if (!nome || !r.data) return;
+        const e = (es[nome] = es[nome] || { nome, date: {} });
+        const x = (e.date[r.data] = e.date[r.data] || { kg: 0, rip: 0, volume: 0, note: [], motivo: null, gid: r.training_exercises.training_day_id, fatta: false });
+        const kg = Number(r.kg) || 0, rp = rip(r.ripetizioni);
+        if (kg > 0 || r.completata) x.fatta = true;
+        if (kg > x.kg) { x.kg = kg; x.rip = rp; } else if (kg === x.kg && rp > x.rip) x.rip = rp;
+        x.volume += kg * rp;
+        if (r.note && !x.note.includes(r.note)) x.note.push(r.note);
+        if (r.motivo_calo) x.motivo = r.motivo_calo;
+      });
+      const sessioni = {}; // data -> set di giorni
+      Object.values(es).forEach((e) => Object.entries(e.date).forEach(([d, x]) => { if (x.fatta) { (sessioni[d] = sessioni[d] || new Set()).add(x.gid); } }));
+      const date = Object.keys(sessioni).sort();
+      const ultimo = date[date.length - 1] || null;
+      const nSett = date.filter((d) => d >= inizio7).reduce((t, d) => t + sessioni[d].size, 0);
+      const previsti = Number(c.allenamenti_settimana) || giorni.filter((g) => g.client_id === c.id && !g.scheda_archiviata && g.nome !== "Circuito").length;
+      // confronto di un esercizio alla data d con la seduta precedente dello stesso esercizio
+      const confronta = (e, d) => {
+        const x = e.date[d];
+        const prima = Object.keys(e.date).filter((k) => k < d && e.date[k].fatta && e.date[k].kg > 0).sort();
+        const p = prima[prima.length - 1];
+        if (!(x.kg > 0)) return { tipo: "nd", testo: "senza carico registrato" };
+        if (altra.has(d)) return { tipo: "nd", testo: "altra palestra: non confrontabile" };
+        if (!p) return { tipo: "nuovo", testo: "primo dato" };
+        if (altra.has(p)) return { tipo: "nd", testo: "confronto con altra palestra escluso" };
+        const y = e.date[p];
+        const dk = x.kg - y.kg, dr = x.rip - y.rip;
+        const rif = `vs ${fmtD(p)}: ${fmtKg(y.kg)} kg × ${y.rip || "?"}`;
+        if (dk > 0) return { tipo: "su", delta: `+${fmtKg(dk)} kg`, testo: rif };
+        if (dk < 0) return { tipo: inScar(d) ? "scarico" : "giu", delta: `${fmtKg(dk)} kg`, testo: inScar(d) ? `scarico programmato, ${rif}` : rif };
+        if (dr > 0) return { tipo: "su", delta: `+${dr} rip a ${fmtKg(x.kg)} kg`, testo: rif };
+        if (dr < 0) return { tipo: "giu", delta: `${dr} rip a ${fmtKg(x.kg)} kg`, testo: rif };
+        return { tipo: "uguale", delta: "invariato", testo: rif };
+      };
+      const elenco = (dMin, dMax) => {
+        const out = [];
+        Object.values(es).forEach((e) => {
+          const ds = Object.keys(e.date).filter((d) => e.date[d].fatta && d >= dMin && d <= dMax).sort();
+          if (!ds.length) return;
+          const d = ds[ds.length - 1], x = e.date[d];
+          out.push({ nome: e.nome, data: d, kg: x.kg, rip: x.rip, note: x.note, motivo: x.motivo, gid: x.gid, c: confronta(e, d) });
+        });
+        return out;
+      };
+      let esercizi = [], noteAll = [];
+      if (ultimo) {
+        if (modo === "ultimo") { esercizi = elenco(ultimo, ultimo); noteAll = note.filter((n) => n.client_id === c.id && n.data === ultimo); }
+        else { esercizi = elenco(inizio7, oggi); noteAll = note.filter((n) => n.client_id === c.id && n.data >= inizio7).sort((a, b) => a.data.localeCompare(b.data)); }
+      }
+      if (modo === "sett" && esercizi.length === 0) noteAll = [];
+      const conta = { su: 0, uguale: 0, giu: 0 };
+      esercizi.forEach((x) => { if (conta[x.c.tipo] != null) conta[x.c.tipo] += 1; });
+      const giornoUlt = ultimo ? [...sessioni[ultimo]].map((g) => nomeGiorno[g]?.nome).filter(Boolean).join(" + ") : "";
+      return { c, ultimo, giornoUlt, nSett, previsti, esercizi, noteAll, conta };
+    });
+    const conLog = lista.filter((x) => x.ultimo).sort((a, b) => b.ultimo.localeCompare(a.ultimo));
+    const senza = lista.filter((x) => !x.ultimo).map((x) => `${x.c.nome} ${x.c.cognome || ""}`.trim());
+    return { conLog, senza };
+  }, [dati, modo]);
+
+  const colore = { su: "#0C447C", giu: "#7a6a3a", uguale: "#7a8da3", scarico: "#7a8da3", nuovo: "#7a8da3", nd: "#7a8da3" };
+  const freccia = { su: "▲", giu: "▼", uguale: "=", scarico: "↓", nuovo: "•", nd: "•" };
+  return (
+    <>
+      <button onClick={() => setAperto(true)} className="text-sky-600 text-xs font-medium">Recap allenamenti</button>
+      {aperto && createPortal(
+        <div className="fixed inset-0 z-[90] bg-slate-50 flex flex-col">
+          <div className="flex-shrink-0 bg-white border-b border-slate-200 px-4 py-3 flex items-center justify-between gap-3">
+            <div className="flex gap-1.5">
+              {[["ultimo", "Ultimo allenamento"], ["sett", "Ultimi 7 giorni"]].map(([k, l]) => (
+                <button key={k} onClick={() => setModo(k)} className="px-3 py-1.5 rounded-full text-xs font-semibold" style={modo === k ? { background: "#27466D", color: "#fff" } : { background: "#E1EEFB", color: "#27466D" }}>{l}</button>
+              ))}
+            </div>
+            <button onClick={() => setAperto(false)} className="text-slate-500 text-xs font-medium">Chiudi</button>
+          </div>
+          <div className="flex-1 overflow-y-auto px-4 py-3">
+            <div className="max-w-2xl mx-auto space-y-3">
+              {errore && <p className="text-sm text-slate-600">{errore}</p>}
+              {!calcolo && !errore && <p className="text-sm text-slate-400">Caricamento...</p>}
+              {calcolo && calcolo.conLog.length === 0 && <p className="text-sm text-slate-500">Nessun allenamento registrato di recente.</p>}
+              {calcolo && calcolo.conLog.map(({ c, ultimo, giornoUlt, nSett, previsti, esercizi, noteAll, conta }) => (
+                <Card key={c.id} className="p-3 space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <button onClick={() => { setAperto(false); apriCliente && apriCliente(c.id); }} className="font-semibold text-slate-800 text-sm text-left">{c.nome} {c.cognome}</button>
+                      <p className="text-[11px] text-slate-500">Ultimo allenamento: {fmtD(ultimo)}{giornoUlt ? ` · ${giornoUlt}` : ""}</p>
+                    </div>
+                    <span className="text-[11px] rounded-full px-2 py-0.5 font-medium flex-shrink-0" style={{ background: "#E1EEFB", color: "#27466D" }}>{nSett}{previsti ? `/${previsti}` : ""} in 7 gg</span>
+                  </div>
+                  {modo === "sett" && esercizi.length > 0 && (
+                    <p className="text-[11px] text-slate-600">Carichi: <b style={{ color: "#0C447C" }}>{conta.su} in progressione</b> · {conta.uguale} invariati · {conta.giu} in calo</p>
+                  )}
+                  {esercizi.length === 0 && <p className="text-xs text-slate-400">Nessun esercizio registrato in questo periodo.</p>}
+                  {esercizi.map((x) => (
+                    <div key={x.nome + x.data} className="border-t border-slate-100 pt-1.5 first:border-0 first:pt-0">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <p className="text-xs font-medium text-slate-700 min-w-0">{x.nome}{modo === "sett" ? <span className="text-slate-400 font-normal"> · {fmtD(x.data)}</span> : null}</p>
+                        <p className="text-xs flex-shrink-0" style={{ color: colore[x.c.tipo] }}><b>{freccia[x.c.tipo]} {x.c.delta || ""}</b></p>
+                      </div>
+                      <p className="text-[11px] text-slate-500">{x.kg > 0 ? `${fmtKg(x.kg)} kg × ${x.rip || "?"}` : "senza carico"}{x.c.testo ? ` · ${x.c.testo}` : ""}</p>
+                      {x.motivo && <p className="text-[11px] text-slate-500">Motivo del calo: {x.motivo}</p>}
+                      {x.note.map((n, i) => <p key={i} className="text-[11px] rounded-lg px-2 py-1 mt-1" style={{ background: "#F3F8FD", color: "#27466D" }}>Nota: {n}</p>)}
+                    </div>
+                  ))}
+                  {noteAll.length > 0 && (
+                    <div className="border-t border-slate-100 pt-1.5 space-y-1">
+                      <p className="text-[10px] uppercase tracking-wide text-slate-400 font-medium">Note sull'allenamento</p>
+                      {noteAll.map((n, i) => <p key={i} className="text-[11px] rounded-lg px-2 py-1" style={{ background: "#F3F8FD", color: "#27466D" }}>{fmtD(n.data)}: {n.nota}</p>)}
+                    </div>
+                  )}
+                </Card>
+              ))}
+              {calcolo && calcolo.senza.length > 0 && <p className="text-[11px] text-slate-400">Nessun log recente (ultime 10 settimane): {calcolo.senza.join(", ")}.</p>}
+              <p className="text-[10px] text-slate-400">Il confronto usa il carico massimo dell'esercizio e le ripetizioni a quel carico, rispetto alla seduta precedente dello stesso esercizio. Sedute in altra palestra o con attrezzi diversi sono escluse; gli scarichi programmati sono segnati a parte.</p>
+            </div>
+          </div>
+        </div>, document.body)}
+    </>
+  );
+}
+
 // Dal pannello coach: sceglie una cliente del gruppo Bulb e apre l'app come la vede lei (solo per guardare)
 function VistaGruppoBulb() {
   const [aperto, setAperto] = useState(false);
@@ -17285,6 +17478,7 @@ function AdminApp({ onVistaCliente }) {
       <div className="flex items-center justify-between px-6 pt-5 max-w-3xl mx-auto">
         <div className="flex items-center gap-2"><img src={logoApp()} alt="MorGainz" className={ePeriodoNatale() ? "h-14 w-auto" : "h-11 w-auto"} /><span className="text-slate-400 text-xs font-medium tracking-wide">PANNELLO COACH</span></div>
         <div className="flex items-center gap-4">
+          <RecapAllenamenti />
           <VistaGruppoBulb />
           {onVistaCliente && <button onClick={onVistaCliente} className="text-sky-600 text-xs font-medium">Vista cliente</button>}
           <button onClick={() => supabase.auth.signOut()} className="text-slate-400 flex items-center gap-1 text-xs"><LogOut size={14} /> Esci</button>
