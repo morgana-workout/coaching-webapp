@@ -17538,6 +17538,257 @@ function RecapAllenamenti() {
   );
 }
 
+// Coach: riepilogo completo di una cliente dall'inizio del percorso (peso, circonferenze, carichi, foto, video esecuzioni ricevuti, note)
+const METRICHE_RIEP = [["peso_kg", "Peso", "kg"], ["collo_cm", "Collo", "cm"], ["spalle_cm", "Spalle", "cm"], ["petto_cm", "Petto", "cm"], ["sopra_ombelico_cm", "Sopra ombelico", "cm"], ["ombelico_cm", "Ombelico", "cm"], ["sotto_ombelico_cm", "Sotto ombelico", "cm"], ["glutei_cm", "Glutei", "cm"], ["coscia_dx_cm", "Coscia dx", "cm"], ["braccio_dx_cm", "Braccio dx", "cm"]];
+
+function RiepilogoClienteDettaglio({ client }) {
+  const [d, setD] = useState(null);
+  const [errore, setErrore] = useState("");
+  const [angolo, setAngolo] = useState("foto_frontale_path");
+  const [foto, setFoto] = useState({ prima: null, dopo: null });
+  const [video, setVideo] = useState({});
+  const [videoOk, setVideoOk] = useState(true);
+  const fmtD = (x) => (x ? x.split("-").reverse().join("/") : "");
+  const fmtN = (n) => String(Math.round(n * 100) / 100).replace(".", ",");
+  const segno = (n) => (n > 0 ? "+" : "") + fmtN(n);
+  useEffect(() => {
+    let vivo = true;
+    (async () => {
+      try {
+        const id = client.id;
+        const { data: chk } = await supabase.from("checkins").select("*").eq("client_id", id).order("data_check");
+        const { data: giorni } = await supabase.from("training_days").select("id, nome, scheda_archiviata, created_at").eq("client_id", id);
+        const righe = await leggiTutto(() => supabase.from("training_entries").select("data, kg, ripetizioni, note, completata, exercise_id, training_exercises(nome, tipo, training_day_id)").eq("client_id", id).order("data").order("id"));
+        let cambi = [], scar = [], ve = [];
+        try { const r = await supabase.from("cambi_palestra").select("dal").eq("client_id", id); cambi = r.data || []; } catch (e) { /* ignora */ }
+        try { const r = await supabase.from("scarichi").select("dal, al").eq("client_id", id); scar = r.data || []; } catch (e) { /* ignora */ }
+        let okVideo = true;
+        try { const r = await supabase.from("video_esecuzioni").select("*").eq("client_id", id); if (r.error) okVideo = false; else ve = r.data || []; } catch (e) { okVideo = false; }
+        const { data: note } = await supabase.from("note_allenamento").select("data, nota").eq("client_id", id).order("data", { ascending: false }).limit(5);
+        const { data: comm } = await supabase.from("commenti_check").select("testo, created_at, visibile").eq("client_id", id).order("created_at", { ascending: false }).limit(1);
+        if (!vivo) return;
+        const m = {}; ve.forEach((r) => { m[r.esercizio] = r; });
+        setVideo(m); setVideoOk(okVideo);
+        setD({ chk: chk || [], giorni: giorni || [], righe, cambi, scar, note: note || [], comm: (comm || [])[0] || null });
+      } catch (e) { if (vivo) setErrore("Non riesco a caricare i dati, riprova tra un attimo."); }
+    })();
+    return () => { vivo = false; };
+  }, [client.id]);
+
+  const calc = React.useMemo(() => {
+    if (!d) return null;
+    const oggi = formatDataLocale(new Date());
+    const attuali = new Set(d.giorni.filter((g) => !g.scheda_archiviata).map((g) => g.id));
+    const inizioProg = d.giorni.filter((g) => !g.scheda_archiviata && g.created_at).map((g) => g.created_at.slice(0, 10)).sort()[0] || null;
+    const primaData = [client.data_inizio, d.chk[0]?.data_check, d.righe[0]?.data].filter(Boolean).sort()[0] || null;
+    const giorniTra = (a, b) => Math.max(0, Math.round((new Date(b + "T12:00:00") - new Date(a + "T12:00:00")) / 86400000));
+    const settimane = primaData ? Math.max(1, Math.ceil(giorniTra(primaData, oggi) / 7)) : 0;
+    const altra = new Set(d.cambi.map((x) => x.dal));
+    const inScar = (x) => d.scar.some((s) => x >= s.dal && x <= s.al);
+    const rip = (v) => { const n = parseFloat(String(v ?? "").replace(",", ".")); return n > 0 ? n : 0; };
+    const es = {}; const sessioni = new Set();
+    d.righe.forEach((r) => {
+      const t = r.training_exercises; if (!t || !t.nome || !r.data) return;
+      if (t.tipo === "mobilita" || t.tipo === "attivazione") return;
+      if (!attuali.has(t.training_day_id)) return;
+      const kg = Number(r.kg) || 0;
+      if (kg > 0 || r.completata) sessioni.add(r.data + "|" + t.training_day_id);
+      const e = (es[t.nome] = es[t.nome] || { nome: t.nome, date: {} });
+      const x = (e.date[r.data] = e.date[r.data] || { kg: 0, rip: 0, note: [] });
+      const rp = rip(r.ripetizioni);
+      if (kg > x.kg) { x.kg = kg; x.rip = rp; } else if (kg === x.kg && rp > x.rip) x.rip = rp;
+      if (r.note && !x.note.includes(r.note)) x.note.push(r.note);
+    });
+    const previsti = Number(client.allenamenti_settimana) || d.giorni.filter((g) => !g.scheda_archiviata && g.nome !== "Circuito").length;
+    const settProg = inizioProg ? Math.max(1, Math.ceil(giorniTra(inizioProg, oggi) / 7)) : 0;
+    const attesi = previsti * settProg;
+    const aderenza = attesi > 0 ? Math.min(100, Math.round((sessioni.size / attesi) * 100)) : null;
+    const carichi = [];
+    Object.values(es).forEach((e) => {
+      const ds = Object.keys(e.date).filter((x) => e.date[x].kg > 0 && !altra.has(x) && !inScar(x)).sort();
+      if (!ds.length) return;
+      const f = e.date[ds[0]], l = e.date[ds[ds.length - 1]];
+      const dk = l.kg - f.kg, dr = l.rip - f.rip;
+      let tipo = "uguale", delta = "invariato";
+      if (ds.length === 1) { tipo = "nuovo"; delta = "una sola seduta"; }
+      else if (dk > 0) { tipo = "su"; delta = `+${fmtN(dk)} kg (+${fmtN((dk / f.kg) * 100)}%)`; }
+      else if (dk < 0) { tipo = "giu"; delta = `${fmtN(dk)} kg (${fmtN((dk / f.kg) * 100)}%)`; }
+      else if (dr > 0) { tipo = "su"; delta = `+${dr} rip`; }
+      else if (dr < 0) { tipo = "giu"; delta = `${dr} rip`; }
+      carichi.push({ nome: e.nome, tipo, delta, da: `${fmtN(f.kg)} kg × ${f.rip || "?"}`, a: `${fmtN(l.kg)} kg × ${l.rip || "?"}`, sedute: ds.length });
+    });
+    const peso = { su: 0, uguale: 1, giu: 2, nuovo: 3 };
+    carichi.sort((a, b) => peso[a.tipo] - peso[b.tipo]);
+    const conta = { su: 0, uguale: 0, giu: 0 }; carichi.forEach((c) => { if (conta[c.tipo] != null) conta[c.tipo] += 1; });
+    const misure = METRICHE_RIEP.map(([k, label, u]) => {
+      const con = d.chk.filter((c) => c[k] != null && Number(c[k]) > 0);
+      if (!con.length) return null;
+      const a = con[0], b = con[con.length - 1];
+      return { label, u, da: Number(a[k]), a: Number(b[k]), dataDa: a.data_check, dataA: b.data_check, n: con.length };
+    }).filter(Boolean);
+    const media = (k) => { const v = d.chk.map((c) => Number(c[k])).filter((n) => n > 0); return v.length ? Math.round((v.reduce((s, n) => s + n, 0) / v.length) * 10) / 10 : null; };
+    const esNomi = Object.keys(es).sort();
+    return { primaData, settimane, inizioProg, sessioni: sessioni.size, previsti, attesi, aderenza, carichi, conta, misure, media: { energia: media("energia"), sonno: media("sonno"), cibo: media("aderenza_cibo"), allen: media("aderenza_allenamento") }, esNomi, nCheck: d.chk.length };
+  }, [d]);
+
+  // foto: primo e ultimo check che hanno l'angolo scelto
+  useEffect(() => {
+    if (!d) return;
+    let vivo = true;
+    (async () => {
+      const con = d.chk.filter((c) => c[angolo]);
+      if (!con.length) { if (vivo) setFoto({ prima: null, dopo: null }); return; }
+      const a = con[0], b = con[con.length - 1];
+      const url = async (p) => { try { const { data } = await supabase.storage.from("progress-photos").createSignedUrl(p, 3600); return data?.signedUrl || null; } catch (e) { return null; } };
+      const [ua, ub] = await Promise.all([url(a[angolo]), con.length > 1 ? url(b[angolo]) : Promise.resolve(null)]);
+      if (vivo) setFoto({ prima: ua ? { url: ua, data: a.data_check } : null, dopo: ub ? { url: ub, data: b.data_check } : null });
+    })();
+    return () => { vivo = false; };
+  }, [d, angolo]);
+
+  const salvaVideo = async (nome, patch) => {
+    const att = video[nome] || { client_id: client.id, esercizio: nome, ricevuto: false, ricevuto_il: null, nota: "" };
+    const nuovo = { ...att, ...patch };
+    setVideo((v) => ({ ...v, [nome]: nuovo }));
+    const { error } = await supabase.from("video_esecuzioni").upsert({ client_id: client.id, esercizio: nome, ricevuto: !!nuovo.ricevuto, ricevuto_il: nuovo.ricevuto ? (nuovo.ricevuto_il || formatDataLocale(new Date())) : null, nota: nuovo.nota || null, updated_at: new Date().toISOString() }, { onConflict: "client_id,esercizio" });
+    if (error) setVideoOk(false);
+  };
+
+  const col = { su: "#0C447C", giu: "#7a6a3a", uguale: "#7a8da3", nuovo: "#7a8da3" };
+  const ANG = [["foto_frontale_path", "Frontale"], ["foto_laterale_path", "Laterale dx"], ["foto_extra_path", "Laterale sx"], ["foto_posteriore_path", "Posteriore"]];
+  if (errore) return <p className="text-sm text-slate-600">{errore}</p>;
+  if (!calc) return <p className="text-sm text-slate-400">Caricamento...</p>;
+  const ricevuti = calc.esNomi.filter((n) => video[n]?.ricevuto).length;
+  return (
+    <div className="space-y-3">
+      <Card className="p-3">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="font-semibold text-slate-800">{client.nome} {client.cognome}</p>
+            <p className="text-[11px] text-slate-500">{client.tipo_servizio ? client.tipo_servizio.charAt(0).toUpperCase() + client.tipo_servizio.slice(1) : ""}{calc.primaData ? ` · dal ${fmtD(calc.primaData)} · ${calc.settimane} settimane` : ""}</p>
+          </div>
+          {calc.aderenza != null && <span className="text-[11px] rounded-full px-2 py-0.5 font-medium flex-shrink-0" style={{ background: "#E1EEFB", color: "#27466D" }}>Aderenza {calc.aderenza}%</span>}
+        </div>
+        <p className="text-[11px] text-slate-500 mt-1.5">{calc.sessioni} allenamenti registrati{calc.attesi ? ` su ${calc.attesi} previsti (${calc.previsti} a settimana)` : ""} · {calc.nCheck} check</p>
+        {(calc.media.energia || calc.media.sonno || calc.media.cibo || calc.media.allen) && (
+          <p className="text-[11px] text-slate-500">Medie dei check: {[["energia", calc.media.energia], ["sonno", calc.media.sonno], ["aderenza cibo", calc.media.cibo], ["aderenza allenamento", calc.media.allen]].filter((x) => x[1]).map((x) => `${x[0]} ${fmtN(x[1])}`).join(" · ")}</p>
+        )}
+      </Card>
+
+      <Card className="p-3">
+        <p className="text-[10px] uppercase tracking-wide text-slate-400 font-medium mb-1">Peso e circonferenze (primo e ultimo check)</p>
+        {calc.misure.length === 0 && <p className="text-xs text-slate-400">Nessuna misura registrata.</p>}
+        {calc.misure.map((m) => (
+          <div key={m.label} className="flex items-baseline justify-between gap-2 border-t border-slate-100 first:border-0 py-1">
+            <span className="text-xs text-slate-700">{m.label}</span>
+            <span className="text-xs text-right">{m.n > 1 ? <>{fmtN(m.da)} → {fmtN(m.a)} {m.u} <b style={{ color: "#0C447C" }}>{segno(m.a - m.da)}</b></> : <>{fmtN(m.a)} {m.u} <span className="text-slate-400">(un solo dato)</span></>}</span>
+          </div>
+        ))}
+      </Card>
+
+      <Card className="p-3">
+        <p className="text-[10px] uppercase tracking-wide text-slate-400 font-medium mb-1">Carichi (primo e ultimo, programma attuale)</p>
+        {calc.carichi.length === 0 ? <p className="text-xs text-slate-400">Nessun carico registrato.</p> : (
+          <>
+            <p className="text-[11px] text-slate-600 mb-1"><b style={{ color: "#0C447C" }}>{calc.conta.su} in progressione</b> · {calc.conta.uguale} invariati · {calc.conta.giu} in calo</p>
+            {calc.carichi.map((c) => (
+              <div key={c.nome} className="border-t border-slate-100 first:border-0 py-1">
+                <div className="flex items-baseline justify-between gap-2"><span className="text-xs font-medium text-slate-700 min-w-0">{c.nome}</span><span className="text-xs flex-shrink-0" style={{ color: col[c.tipo] }}><b>{c.delta}</b></span></div>
+                <p className="text-[11px] text-slate-500">{c.sedute > 1 ? `${c.da} → ${c.a} · ${c.sedute} sedute` : c.a}</p>
+              </div>
+            ))}
+          </>
+        )}
+      </Card>
+
+      <Card className="p-3">
+        <p className="text-[10px] uppercase tracking-wide text-slate-400 font-medium mb-2">Foto: primo e ultimo check</p>
+        <div className="flex gap-1.5 mb-2 flex-wrap">
+          {ANG.map(([k, l]) => <button key={k} onClick={() => setAngolo(k)} className="px-2.5 py-1 rounded-full text-[11px] font-semibold" style={angolo === k ? { background: "#27466D", color: "#fff" } : { background: "#E1EEFB", color: "#27466D" }}>{l}</button>)}
+        </div>
+        {!foto.prima && !foto.dopo ? <p className="text-xs text-slate-400">Nessuna foto per questo angolo.</p> : (
+          <div className="grid grid-cols-2 gap-2">
+            {[foto.prima, foto.dopo].map((f, i) => (
+              <div key={i}>
+                {f ? <img src={f.url} alt="" loading="lazy" className="w-full h-52 object-cover rounded-lg bg-slate-100" /> : <div className="w-full h-52 rounded-lg bg-slate-100 flex items-center justify-center text-[11px] text-slate-400">Solo una foto</div>}
+                <p className="text-[11px] text-slate-500 text-center mt-0.5">{f ? fmtD(f.data) : ""}</p>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+
+      <Card className="p-3">
+        <p className="text-[10px] uppercase tracking-wide text-slate-400 font-medium mb-1">Video esecuzioni ricevuti {calc.esNomi.length ? `(${ricevuti}/${calc.esNomi.length})` : ""}</p>
+        {!videoOk && <p className="text-[11px] text-slate-500 mb-1">La tabella dei video non è ancora pronta: le spunte non si salvano.</p>}
+        {calc.esNomi.length === 0 && <p className="text-xs text-slate-400">Nessun esercizio nel programma attuale.</p>}
+        {calc.esNomi.map((n) => {
+          const v = video[n] || {};
+          return (
+            <div key={n} className="border-t border-slate-100 first:border-0 py-1.5">
+              <label className="flex items-center gap-2 text-xs text-slate-700">
+                <input type="checkbox" checked={!!v.ricevuto} onChange={(e) => salvaVideo(n, { ricevuto: e.target.checked, ricevuto_il: e.target.checked ? formatDataLocale(new Date()) : null })} />
+                <span className="min-w-0 flex-1">{n}</span>
+                {v.ricevuto && v.ricevuto_il && <span className="text-[10px] text-slate-400 flex-shrink-0">{fmtD(v.ricevuto_il)}</span>}
+              </label>
+              {v.ricevuto && <input defaultValue={v.nota || ""} onBlur={(e) => { if ((e.target.value || "") !== (v.nota || "")) salvaVideo(n, { nota: e.target.value }); }} placeholder="Nota sull'esecuzione" className="w-full border border-slate-200 rounded-lg px-2 py-1 text-[11px] mt-1" />}
+            </div>
+          );
+        })}
+      </Card>
+
+      {(d.note.length > 0 || d.comm || d.chk.filter((c) => c.note_cliente).length > 0) && (
+        <Card className="p-3 space-y-1">
+          <p className="text-[10px] uppercase tracking-wide text-slate-400 font-medium">Note recenti</p>
+          {d.chk.filter((c) => c.note_cliente).slice(-2).map((c, i) => <p key={"c" + i} className="text-[11px] rounded-lg px-2 py-1" style={{ background: "#F3F8FD", color: "#27466D" }}>Check del {fmtD(c.data_check)}: {c.note_cliente}</p>)}
+          {d.note.slice(0, 3).map((n, i) => <p key={"n" + i} className="text-[11px] rounded-lg px-2 py-1" style={{ background: "#F3F8FD", color: "#27466D" }}>Allenamento del {fmtD(n.data)}: {n.nota}</p>)}
+          {d.comm && <p className="text-[11px] text-slate-500">Ultimo commento al check: {d.comm.testo}</p>}
+        </Card>
+      )}
+    </div>
+  );
+}
+
+function RiepilogoClienti() {
+  const [aperto, setAperto] = useState(false);
+  const [lista, setLista] = useState(null);
+  const [sel, setSel] = useState(null);
+  const [q, setQ] = useState("");
+  useEffect(() => {
+    if (!aperto || lista !== null) return;
+    supabase.from("clients").select("*").eq("archiviato", false).order("nome").then(({ data }) => setLista(data || []), () => setLista([]));
+  }, [aperto]);
+  const filtrata = (lista || []).filter((c) => `${c.nome} ${c.cognome || ""}`.toLowerCase().includes(q.trim().toLowerCase()));
+  return (
+    <>
+      <button onClick={() => setAperto(true)} className="text-sky-600 text-xs font-medium whitespace-nowrap">Riepilogo clienti</button>
+      {aperto && createPortal(
+        <div className="fixed inset-0 z-[90] bg-slate-50 flex flex-col">
+          <div className="flex-shrink-0 bg-white border-b border-slate-200 px-4 py-3 flex items-center justify-between gap-3">
+            {sel ? <button onClick={() => setSel(null)} className="flex items-center gap-1 text-sky-600 text-sm font-medium"><ArrowLeft size={16} /> Tutte le clienti</button> : <p className="text-sm font-semibold text-slate-800">Riepilogo clienti</p>}
+            <button onClick={() => { setAperto(false); setSel(null); }} className="text-slate-500 text-xs font-medium">Chiudi</button>
+          </div>
+          <div className="flex-1 overflow-y-auto px-4 py-3">
+            <div className="max-w-2xl mx-auto">
+              {sel ? <RiepilogoClienteDettaglio key={sel.id} client={sel} /> : (
+                <div className="space-y-2">
+                  <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cerca una cliente" className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm bg-white" />
+                  {lista === null && <p className="text-sm text-slate-400">Caricamento...</p>}
+                  {filtrata.map((c) => (
+                    <button key={c.id} onClick={() => setSel(c)} className="w-full text-left bg-white border border-slate-200 rounded-xl px-3 py-2.5 flex items-center justify-between">
+                      <span className="text-sm text-slate-800">{c.nome} {c.cognome}</span>
+                      <span className="text-[11px] text-slate-400">{c.tipo_servizio || ""}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>, document.body)}
+    </>
+  );
+}
+
 // Dal pannello coach: sceglie una cliente del gruppo Bulb e apre l'app come la vede lei (solo per guardare)
 function VistaGruppoBulb() {
   const [aperto, setAperto] = useState(false);
@@ -17616,6 +17867,7 @@ function AdminApp({ onVistaCliente }) {
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-6 pt-5 max-w-3xl mx-auto">
         <div className="flex items-center gap-2"><img src={logoApp()} alt="MorGainz" className={ePeriodoNatale() ? "h-14 w-auto" : "h-11 w-auto"} /><span className="text-slate-400 text-xs font-medium tracking-wide whitespace-nowrap">PANNELLO COACH</span></div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 whitespace-nowrap">
+          <RiepilogoClienti />
           <RecapAllenamenti />
           <VistaGruppoBulb />
           {onVistaCliente && <button onClick={onVistaCliente} className="text-sky-600 text-xs font-medium whitespace-nowrap">Vista cliente</button>}
