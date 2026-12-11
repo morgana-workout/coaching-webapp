@@ -1009,9 +1009,11 @@ function BottoneAvvento({ giorno, etichetta, className, style, children }) {
         <div className="fixed inset-0 z-[95] bg-white flex flex-col" style={{ paddingTop: "env(safe-area-inset-top, 0px)" }}>
           <div className="flex-shrink-0 flex items-center justify-between gap-3 px-4 py-2.5 border-b border-slate-200 bg-white">
             <button type="button" onClick={() => setAperto(false)} className="flex items-center gap-1 text-sky-600 text-sm font-medium py-1 pr-3"><ArrowLeft size={18} /> Torna all'app</button>
-            <a href="https://morganaworkout.com/avvento/" target="_blank" rel="noopener noreferrer" className="text-slate-400 text-[11px]">Apri nel browser</a>
           </div>
-          <iframe title="Calendario dell'avvento" src="https://morganaworkout.com/avvento/" className="flex-1 w-full border-0" style={{ background: "#fff" }} />
+          {/* la fascia in alto della pagina (con il suo "Indietro" verso il sito) resta fuori dallo schermo: da qui si torna solo all'app */}
+          <div className="flex-1 overflow-hidden relative" style={{ background: "#F6EBD9" }}>
+            <iframe title="Calendario dell'avvento" src="https://morganaworkout.com/avvento/" className="absolute left-0 w-full border-0" style={{ top: -96, height: "calc(100% + 96px)", background: "#F6EBD9" }} sandbox="allow-scripts allow-same-origin allow-forms" />
+          </div>
         </div>, document.body)}
     </>
   );
