@@ -999,6 +999,24 @@ function ProgrammaLezioniGruppo({ client }) {
     </Card>
   );
 }
+// Calendario dell'avvento: si apre dentro l'app (a tutto schermo) così "indietro" riporta all'app e non al sito
+function BottoneAvvento({ giorno, etichetta, className, style, children }) {
+  const [aperto, setAperto] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setAperto(true)} aria-label={etichetta} className={className} style={style}>{children}</button>
+      {aperto && createPortal(
+        <div className="fixed inset-0 z-[95] bg-white flex flex-col" style={{ paddingTop: "env(safe-area-inset-top, 0px)" }}>
+          <div className="flex-shrink-0 flex items-center justify-between gap-3 px-4 py-2.5 border-b border-slate-200 bg-white">
+            <button type="button" onClick={() => setAperto(false)} className="flex items-center gap-1 text-sky-600 text-sm font-medium py-1 pr-3"><ArrowLeft size={18} /> Torna all'app</button>
+            <a href="https://morganaworkout.com/avvento/" target="_blank" rel="noopener noreferrer" className="text-slate-400 text-[11px]">Apri nel browser</a>
+          </div>
+          <iframe title="Calendario dell'avvento" src="https://morganaworkout.com/avvento/" className="flex-1 w-full border-0" style={{ background: "#fff" }} />
+        </div>, document.body)}
+    </>
+  );
+}
+
 function ClientHome({ client, onAggiornato, menu = [], onApri, lezioneProssima = null }) {
   const [prenotaAperto, setPrenotaAperto] = useState(false);
   const [profiloAperto, setProfiloAperto] = useState(false);
@@ -1061,14 +1079,15 @@ function ClientHome({ client, onAggiornato, menu = [], onApri, lezioneProssima =
           if (oggiAv < "2026-11-30" || oggiAv > "2026-12-24") return null;
           const giornoAv = oggiAv === "2026-11-30" ? 0 : parseInt(oggiAv.slice(8, 10), 10);
           return (
-            <a href="https://morganaworkout.com/avvento/" target="_blank" rel="noopener noreferrer" aria-label={`Apri il calendario dell’avvento, giorno ${giornoAv}`}
+            <BottoneAvvento giorno={giornoAv}
+              etichetta={`Apri il calendario dell’avvento, giorno ${giornoAv}`}
               className="flex-shrink-0 w-[46px] h-[60px] rounded-md relative flex flex-col items-center" style={{ background: "linear-gradient(90deg,#9E1F27 0%,#C72F38 30%,#D8404A 50%,#C72F38 70%,#9E1F27 100%)", boxShadow: "0 2px 0 #6e1219, inset 0 0 0 2px #8A1920" }}>
               <span aria-hidden="true" className="flex flex-col gap-[2px] mt-[6px]">
                 {[0, 1, 2].map((k) => <span key={k} style={{ display: "block", width: 22, height: 2, borderRadius: 1, background: "#6e1219" }} />)}
               </span>
               <span className="mt-[5px] rounded-[2px] flex items-center justify-center text-[15px] font-bold leading-none" style={{ width: 26, height: 20, background: "#ffffff", color: "#8A1920" }}>{giornoAv}</span>
               <span className="text-[7px] leading-none mt-[4px] tracking-wide" style={{ color: "#ffffff" }}>AVVENTO</span>
-            </a>
+            </BottoneAvvento>
           );
         })()}
       </div>
@@ -5995,6 +6014,92 @@ function ChatBolla({ chiave, conteggio = 0, titolo, onChiudi, children }) {
   );
 }
 
+// Per le clienti con lingua "en": traduce in inglese tutto ciò che compare a schermo (anche i testi scritti da Morgana).
+// Le traduzioni si salvano una volta sola in una tabella condivisa (traduzioni) e poi si riusano senza costi.
+function TraduttoreEn() {
+  useEffect(() => {
+    document.documentElement.lang = "en";
+    const CH = "traduzioni_en_v1";
+    let cache = {};
+    try { cache = JSON.parse(localStorage.getItem(CH) || "{}") || {}; } catch (e) { cache = {}; }
+    let tSalva = null;
+    const salva = () => { clearTimeout(tSalva); tSalva = setTimeout(() => { try { localStorage.setItem(CH, JSON.stringify(cache)); } catch (e) { /* spazio pieno: ignora */ } }, 1500); };
+    const nodi = new WeakMap();
+    const attrsEl = new WeakMap();
+    const richiesti = new Map(); // testo -> momento dell'ultima richiesta
+    let coda = new Set(); let timer = null; let inVolo = false; let vivo = true;
+    const ATTR = ["placeholder", "title", "aria-label", "alt"];
+    const SALTA = "[data-notranslate],script,style,textarea,input,code,pre";
+    const traducibile = (s) => /[A-Za-zÀ-ÿ]{2,}/.test(s) && !/^(https?:\/\/|www\.)\S+$/i.test(s) && !/^\S+@\S+\.\S+$/.test(s) && s.length <= 800;
+    const chiedi = (testo) => {
+      const ultimo = richiesti.get(testo);
+      if (ultimo && Date.now() - ultimo < 60000) return;
+      richiesti.set(testo, Date.now()); coda.add(testo);
+      if (!timer) timer = setTimeout(spedisci, 300);
+    };
+    const spedisci = async () => {
+      timer = null;
+      if (inVolo || !vivo) { if (coda.size && vivo) timer = setTimeout(spedisci, 500); return; }
+      const lotto = [...coda].slice(0, 40); lotto.forEach((t) => coda.delete(t));
+      if (!lotto.length) return;
+      inVolo = true;
+      try {
+        const { data } = await supabase.functions.invoke("traduci", { body: { testi: lotto } });
+        if (data?.tr && vivo) { Object.assign(cache, data.tr); salva(); scansiona(document.body); }
+      } catch (e) { /* riprova più tardi */ }
+      inVolo = false;
+      if (coda.size && vivo) timer = setTimeout(spedisci, 400);
+    };
+    const applicaTesto = (nodo) => {
+      const v = nodo.nodeValue; if (!v) return;
+      const rec = nodi.get(nodo);
+      if (rec && v === rec.tr) return;
+      const m = v.match(/^(\s*)([\s\S]*?)(\s*)$/); const core = m[2];
+      if (!traducibile(core)) { nodi.delete(nodo); return; }
+      const en = cache[core];
+      if (en !== undefined) { const nuovo = m[1] + en + m[3]; nodi.set(nodo, { tr: nuovo }); if (nuovo !== v) nodo.nodeValue = nuovo; }
+      else { nodi.set(nodo, { tr: null }); chiedi(core); }
+    };
+    const applicaAttr = (el, a) => {
+      const v = el.getAttribute(a); if (!v) return;
+      const mappa = attrsEl.get(el) || {}; const rec = mappa[a];
+      if (rec && v === rec) return;
+      const core = v.trim(); if (!traducibile(core)) return;
+      const en = cache[core];
+      if (en !== undefined) { mappa[a] = en; attrsEl.set(el, mappa); if (en !== v) el.setAttribute(a, en); }
+      else chiedi(core);
+    };
+    const scansiona = (radice) => {
+      if (!radice) return;
+      if (radice.nodeType === 3) { if (!radice.parentElement?.closest(SALTA)) applicaTesto(radice); return; }
+      if (radice.nodeType !== 1 || radice.closest?.(SALTA)) return;
+      const w = document.createTreeWalker(radice, NodeFilter.SHOW_TEXT);
+      let n; while ((n = w.nextNode())) { if (!n.parentElement?.closest(SALTA)) applicaTesto(n); }
+      const els = radice.matches?.("[placeholder],[title],[aria-label],[alt]") ? [radice] : [];
+      radice.querySelectorAll("[placeholder],[title],[aria-label],[alt]").forEach((e) => els.push(e));
+      els.forEach((e) => { if (!e.closest(SALTA) || e.tagName === "INPUT" || e.tagName === "TEXTAREA") ATTR.forEach((a) => { if (e.hasAttribute(a)) applicaAttr(e, a); }); });
+    };
+    const obs = new MutationObserver((records) => {
+      records.forEach((r) => {
+        if (r.type === "characterData") scansiona(r.target);
+        else if (r.type === "attributes") { if (!r.target.closest?.("[data-notranslate]")) applicaAttr(r.target, r.attributeName); }
+        else r.addedNodes.forEach((n) => scansiona(n));
+      });
+    });
+    scansiona(document.body);
+    obs.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ATTR });
+    (async () => {
+      try {
+        const righe = await leggiTutto(() => supabase.from("traduzioni").select("it, en").order("it"));
+        if (!vivo) return;
+        righe.forEach((r) => { cache[r.it] = r.en; }); salva(); scansiona(document.body);
+      } catch (e) { /* senza tabella: si traduce comunque al volo */ }
+    })();
+    return () => { vivo = false; obs.disconnect(); clearTimeout(timer); clearTimeout(tSalva); document.documentElement.lang = "it"; };
+  }, []);
+  return null;
+}
+
 function ClientApp({ session, anteprima = null, onTornaCoach = null }) {
   const [tab, setTab] = useState("home");
   const [client, setClient] = useState(null);
@@ -6092,6 +6197,7 @@ function ClientApp({ session, anteprima = null, onTornaCoach = null }) {
 
   return (
     <div className="h-[100dvh] flex flex-col bg-slate-50 max-w-md mx-auto" style={ePeriodoNatale() ? { background: "#f4f9ff" } : undefined}>
+      {client.lingua === "en" && !anteprima && <TraduttoreEn />}
       {ePeriodoNatale() && tab === "home" && <NeveNatale />}
       {ePeriodoNatale() && <div aria-hidden="true" className="flex-shrink-0" style={{ height: 3, background: "repeating-linear-gradient(90deg,#B3262E 0 8px,#ffffff 8px 16px,#27466D 16px 24px)" }} />}
       <div className="flex items-center justify-between px-5 pt-5 flex-shrink-0">
@@ -9479,6 +9585,14 @@ function AdminClientDetail({ clientId, onBack, onChanged }) {
               <option value="sedentario">Sedentario (meno di 5.000 passi/giorno)</option>
               <option value="intermedio">Intermedio (circa 8.000 passi/giorno)</option>
               <option value="attivo">Attivo (oltre 10.000 passi/giorno)</option>
+            </select>
+          </div>
+          <div className="col-span-2">
+            <label className="text-slate-400 text-xs">Lingua dell'app per la cliente</label>
+            <select defaultValue={client.lingua || "it"} onBlur={(e) => salvaCliente({ lingua: e.target.value })} onChange={(e) => salvaCliente({ lingua: e.target.value })}
+              className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm mt-1">
+              <option value="it">Italiano</option>
+              <option value="en">English (traduzione automatica)</option>
             </select>
           </div>
           <div className="col-span-2">
@@ -17239,7 +17353,7 @@ function FeedCoach({ onSelect, aperto = true, setAperto }) {
 function RecapAllenamenti() {
   const apriCliente = React.useContext(ApriClienteCtx);
   const [aperto, setAperto] = useState(false);
-  const [modo, setModo] = useState("ultimo"); // "ultimo" | "sett"
+  const [modo, setModo] = useState("ultimo"); // "ultimo" | "inizio" (dall'inizio del programma)
   const [dati, setDati] = useState(null);
   const [errore, setErrore] = useState("");
   const fmtD = (d) => (d ? d.split("-").reverse().slice(0, 2).join("/") : "");
@@ -17250,10 +17364,11 @@ function RecapAllenamenti() {
     (async () => {
       try {
         const oggi = new Date();
-        const da = new Date(oggi); da.setDate(da.getDate() - 70);
-        const daS = formatDataLocale(da);
         const { data: cls } = await supabase.from("clients").select("id, nome, cognome, allenamenti_settimana, archiviato").eq("archiviato", false);
-        const { data: giorni } = await supabase.from("training_days").select("id, client_id, nome, scheda_archiviata");
+        const { data: giorni } = await supabase.from("training_days").select("id, client_id, nome, scheda_archiviata, created_at");
+        const da = new Date(oggi); da.setDate(da.getDate() - 70);
+        (giorni || []).filter((g) => !g.scheda_archiviata && g.created_at).forEach((g) => { const d = new Date(g.created_at); d.setDate(d.getDate() - 1); if (d < da) da.setTime(d.getTime()); });
+        const daS = formatDataLocale(da);
         const righe = await leggiTutto(() => supabase.from("training_entries").select("client_id, exercise_id, data, kg, ripetizioni, note, numero_serie, completata, motivo_calo, training_exercises(nome, tipo, training_day_id)").gte("data", daS).order("data").order("id"));
         const { data: note } = await supabase.from("note_allenamento").select("client_id, data, nota").gte("data", daS);
         let cambi = [], scar = [];
@@ -17323,16 +17438,38 @@ function RecapAllenamenti() {
         });
         return out;
       };
+      // dall'inizio del programma attuale: primo e ultimo carico di ogni esercizio dei giorni non archiviati
+      const attuali = new Set(giorni.filter((g) => g.client_id === c.id && !g.scheda_archiviata).map((g) => g.id));
+      const dataInizio = giorni.filter((g) => g.client_id === c.id && !g.scheda_archiviata && g.created_at).map((g) => g.created_at.slice(0, 10)).sort()[0] || null;
+      const elencoInizio = () => {
+        const out = [];
+        Object.values(es).forEach((e) => {
+          const ds = Object.keys(e.date).filter((d) => e.date[d].fatta && e.date[d].kg > 0 && attuali.has(e.date[d].gid) && !altra.has(d) && !inScar(d)).sort();
+          if (!ds.length) return;
+          const f = ds[0], l = ds[ds.length - 1], a = e.date[f], b = e.date[l];
+          const dk = b.kg - a.kg, dr = b.rip - a.rip;
+          let tipo = "uguale", delta = "invariato";
+          if (ds.length === 1) { tipo = "nuovo"; delta = "una sola seduta"; }
+          else if (dk > 0) { tipo = "su"; delta = `+${fmtKg(dk)} kg (+${fmtKg((dk / a.kg) * 100)}%)`; }
+          else if (dk < 0) { tipo = "giu"; delta = `${fmtKg(dk)} kg (${fmtKg((dk / a.kg) * 100)}%)`; }
+          else if (dr > 0) { tipo = "su"; delta = `+${dr} rip a ${fmtKg(b.kg)} kg`; }
+          else if (dr < 0) { tipo = "giu"; delta = `${dr} rip a ${fmtKg(b.kg)} kg`; }
+          const note2 = []; ds.forEach((d) => e.date[d].note.forEach((n) => note2.push({ data: d, nota: n })));
+          out.push({ nome: e.nome, data: l, kg: b.kg, rip: b.rip, note: [], noteDate: note2, motivo: null, gid: b.gid, sedute: ds.length, c: { tipo, delta, testo: ds.length > 1 ? `${fmtD(f)}: ${fmtKg(a.kg)} kg × ${a.rip || "?"} → ${fmtD(l)}: ${fmtKg(b.kg)} kg × ${b.rip || "?"} · ${ds.length} sedute` : "" } });
+        });
+        const peso = { su: 0, uguale: 1, giu: 2, nuovo: 3, nd: 4, scarico: 4 };
+        return out.sort((x, y) => peso[x.c.tipo] - peso[y.c.tipo]);
+      };
       let esercizi = [], noteAll = [];
       if (ultimo) {
         if (modo === "ultimo") { esercizi = elenco(ultimo, ultimo); noteAll = note.filter((n) => n.client_id === c.id && n.data === ultimo); }
-        else { esercizi = elenco(inizio7, oggi); noteAll = note.filter((n) => n.client_id === c.id && n.data >= inizio7).sort((a, b) => a.data.localeCompare(b.data)); }
+        else { esercizi = elencoInizio(); noteAll = note.filter((n) => n.client_id === c.id && (!dataInizio || n.data >= dataInizio)).sort((a, b) => b.data.localeCompare(a.data)).slice(0, 6); }
       }
-      if (modo === "sett" && esercizi.length === 0) noteAll = [];
+      const seduteTot = date.filter((d) => !dataInizio || d >= dataInizio).reduce((t, d) => t + sessioni[d].size, 0);
       const conta = { su: 0, uguale: 0, giu: 0 };
       esercizi.forEach((x) => { if (conta[x.c.tipo] != null) conta[x.c.tipo] += 1; });
       const giornoUlt = ultimo ? [...sessioni[ultimo]].map((g) => nomeGiorno[g]?.nome).filter(Boolean).join(" + ") : "";
-      return { c, ultimo, giornoUlt, nSett, previsti, esercizi, noteAll, conta };
+      return { c, ultimo, giornoUlt, nSett, previsti, esercizi, noteAll, conta, dataInizio, seduteTot };
     });
     const conLog = lista.filter((x) => x.ultimo).sort((a, b) => b.ultimo.localeCompare(a.ultimo));
     const senza = lista.filter((x) => !x.ultimo).map((x) => `${x.c.nome} ${x.c.cognome || ""}`.trim());
@@ -17343,12 +17480,12 @@ function RecapAllenamenti() {
   const freccia = { su: "▲", giu: "▼", uguale: "=", scarico: "↓", nuovo: "•", nd: "•" };
   return (
     <>
-      <button onClick={() => setAperto(true)} className="text-sky-600 text-xs font-medium">Recap allenamenti</button>
+      <button onClick={() => setAperto(true)} className="text-sky-600 text-xs font-medium whitespace-nowrap">Recap allenamenti</button>
       {aperto && createPortal(
         <div className="fixed inset-0 z-[90] bg-slate-50 flex flex-col">
           <div className="flex-shrink-0 bg-white border-b border-slate-200 px-4 py-3 flex items-center justify-between gap-3">
             <div className="flex gap-1.5">
-              {[["ultimo", "Ultimo allenamento"], ["sett", "Ultimi 7 giorni"]].map(([k, l]) => (
+              {[["ultimo", "Ultimo allenamento"], ["inizio", "Dall'inizio del programma"]].map(([k, l]) => (
                 <button key={k} onClick={() => setModo(k)} className="px-3 py-1.5 rounded-full text-xs font-semibold" style={modo === k ? { background: "#27466D", color: "#fff" } : { background: "#E1EEFB", color: "#27466D" }}>{l}</button>
               ))}
             </div>
@@ -17359,40 +17496,41 @@ function RecapAllenamenti() {
               {errore && <p className="text-sm text-slate-600">{errore}</p>}
               {!calcolo && !errore && <p className="text-sm text-slate-400">Caricamento...</p>}
               {calcolo && calcolo.conLog.length === 0 && <p className="text-sm text-slate-500">Nessun allenamento registrato di recente.</p>}
-              {calcolo && calcolo.conLog.map(({ c, ultimo, giornoUlt, nSett, previsti, esercizi, noteAll, conta }) => (
+              {calcolo && calcolo.conLog.map(({ c, ultimo, giornoUlt, nSett, previsti, esercizi, noteAll, conta, dataInizio, seduteTot }) => (
                 <Card key={c.id} className="p-3 space-y-2">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <button onClick={() => { setAperto(false); apriCliente && apriCliente(c.id); }} className="font-semibold text-slate-800 text-sm text-left">{c.nome} {c.cognome}</button>
                       <p className="text-[11px] text-slate-500">Ultimo allenamento: {fmtD(ultimo)}{giornoUlt ? ` · ${giornoUlt}` : ""}</p>
                     </div>
-                    <span className="text-[11px] rounded-full px-2 py-0.5 font-medium flex-shrink-0" style={{ background: "#E1EEFB", color: "#27466D" }}>{nSett}{previsti ? `/${previsti}` : ""} in 7 gg</span>
+                    <span className="text-[11px] rounded-full px-2 py-0.5 font-medium flex-shrink-0" style={{ background: "#E1EEFB", color: "#27466D" }}>{modo === "ultimo" ? `${nSett}${previsti ? `/${previsti}` : ""} in 7 gg` : `${seduteTot} sedute`}</span>
                   </div>
-                  {modo === "sett" && esercizi.length > 0 && (
-                    <p className="text-[11px] text-slate-600">Carichi: <b style={{ color: "#0C447C" }}>{conta.su} in progressione</b> · {conta.uguale} invariati · {conta.giu} in calo</p>
+                  {modo === "inizio" && esercizi.length > 0 && (
+                    <p className="text-[11px] text-slate-600">{dataInizio ? `Dal ${fmtD(dataInizio)} · ` : ""}Carichi: <b style={{ color: "#0C447C" }}>{conta.su} in progressione</b> · {conta.uguale} invariati · {conta.giu} in calo</p>
                   )}
                   {esercizi.length === 0 && <p className="text-xs text-slate-400">Nessun esercizio registrato in questo periodo.</p>}
                   {esercizi.map((x) => (
                     <div key={x.nome + x.data} className="border-t border-slate-100 pt-1.5 first:border-0 first:pt-0">
                       <div className="flex items-baseline justify-between gap-2">
-                        <p className="text-xs font-medium text-slate-700 min-w-0">{x.nome}{modo === "sett" ? <span className="text-slate-400 font-normal"> · {fmtD(x.data)}</span> : null}</p>
+                        <p className="text-xs font-medium text-slate-700 min-w-0">{x.nome}{null}</p>
                         <p className="text-xs flex-shrink-0" style={{ color: colore[x.c.tipo] }}><b>{freccia[x.c.tipo]} {x.c.delta || ""}</b></p>
                       </div>
                       <p className="text-[11px] text-slate-500">{x.kg > 0 ? `${fmtKg(x.kg)} kg × ${x.rip || "?"}` : "senza carico"}{x.c.testo ? ` · ${x.c.testo}` : ""}</p>
                       {x.motivo && <p className="text-[11px] text-slate-500">Motivo del calo: {x.motivo}</p>}
                       {x.note.map((n, i) => <p key={i} className="text-[11px] rounded-lg px-2 py-1 mt-1" style={{ background: "#F3F8FD", color: "#27466D" }}>Nota: {n}</p>)}
+                      {(x.noteDate || []).slice(-2).map((n, i) => <p key={"d" + i} className="text-[11px] rounded-lg px-2 py-1 mt-1" style={{ background: "#F3F8FD", color: "#27466D" }}>Nota del {fmtD(n.data)}: {n.nota}</p>)}
                     </div>
                   ))}
                   {noteAll.length > 0 && (
                     <div className="border-t border-slate-100 pt-1.5 space-y-1">
-                      <p className="text-[10px] uppercase tracking-wide text-slate-400 font-medium">Note sull'allenamento</p>
+                      <p className="text-[10px] uppercase tracking-wide text-slate-400 font-medium">{modo === "inizio" ? "Ultime note sull'allenamento" : "Note sull'allenamento"}</p>
                       {noteAll.map((n, i) => <p key={i} className="text-[11px] rounded-lg px-2 py-1" style={{ background: "#F3F8FD", color: "#27466D" }}>{fmtD(n.data)}: {n.nota}</p>)}
                     </div>
                   )}
                 </Card>
               ))}
               {calcolo && calcolo.senza.length > 0 && <p className="text-[11px] text-slate-400">Nessun log recente (ultime 10 settimane): {calcolo.senza.join(", ")}.</p>}
-              <p className="text-[10px] text-slate-400">Il confronto usa il carico massimo dell'esercizio e le ripetizioni a quel carico, rispetto alla seduta precedente dello stesso esercizio. Sedute in altra palestra o con attrezzi diversi sono escluse; gli scarichi programmati sono segnati a parte.</p>
+              <p className="text-[10px] text-slate-400">Il confronto usa il carico massimo dell'esercizio e le ripetizioni a quel carico: rispetto alla seduta precedente (ultimo allenamento) oppure tra la prima e l'ultima seduta del programma attuale (dall'inizio). Sedute in altra palestra o con attrezzi diversi e settimane di scarico sono escluse dal confronto dall'inizio.</p>
             </div>
           </div>
         </div>, document.body)}
@@ -17412,7 +17550,7 @@ function VistaGruppoBulb() {
   const chiudi = () => { setAperto(false); setScelta(null); };
   return (
     <>
-      <button onClick={() => setAperto(true)} className="text-sky-600 text-xs font-medium">Vista gruppo Bulb</button>
+      <button onClick={() => setAperto(true)} className="text-sky-600 text-xs font-medium whitespace-nowrap">Vista gruppo Bulb</button>
       {aperto && createPortal(
         <div className="fixed inset-0 z-[90] bg-slate-200 flex flex-col">
           <div className="flex-shrink-0 bg-slate-100 text-slate-900 text-xs px-4 py-2 flex items-center justify-between gap-3">
@@ -17475,12 +17613,12 @@ function AdminApp({ onVistaCliente }) {
     <PullToRefresh onRefresh={carica}>
     <div className={`min-h-screen bg-slate-50 ${feedAperto ? "lg:pr-[17rem]" : ""}`}>
       <FeedCoach onSelect={setSelectedId} aperto={feedAperto} setAperto={cambiaFeed} />
-      <div className="flex items-center justify-between px-6 pt-5 max-w-3xl mx-auto">
-        <div className="flex items-center gap-2"><img src={logoApp()} alt="MorGainz" className={ePeriodoNatale() ? "h-14 w-auto" : "h-11 w-auto"} /><span className="text-slate-400 text-xs font-medium tracking-wide">PANNELLO COACH</span></div>
-        <div className="flex items-center gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-6 pt-5 max-w-3xl mx-auto">
+        <div className="flex items-center gap-2"><img src={logoApp()} alt="MorGainz" className={ePeriodoNatale() ? "h-14 w-auto" : "h-11 w-auto"} /><span className="text-slate-400 text-xs font-medium tracking-wide whitespace-nowrap">PANNELLO COACH</span></div>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 whitespace-nowrap">
           <RecapAllenamenti />
           <VistaGruppoBulb />
-          {onVistaCliente && <button onClick={onVistaCliente} className="text-sky-600 text-xs font-medium">Vista cliente</button>}
+          {onVistaCliente && <button onClick={onVistaCliente} className="text-sky-600 text-xs font-medium whitespace-nowrap">Vista cliente</button>}
           <button onClick={() => supabase.auth.signOut()} className="text-slate-400 flex items-center gap-1 text-xs"><LogOut size={14} /> Esci</button>
         </div>
       </div>
