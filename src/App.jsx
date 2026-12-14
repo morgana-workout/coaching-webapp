@@ -8,6 +8,7 @@ import { supabase } from "./supabaseClient";
 import DiarioKcal from "./DiarioKcal";
 import { AcquaCliente, AcquaCoach } from "./Acqua";
 import { OggiRapido, PassiCoach } from "./OggiRapido";
+import NotaProgressione from "./NotaProgressione";
 import CicloCliente, { cicloAttivoPer, fasePerData } from "./Ciclo";
 import AnalisiCibo from "./AnalisiCibo";
 import MessaggioPronto from "./MessaggioPronto";
@@ -4852,7 +4853,7 @@ function CasellaNumero({ valore, suggerimento, fatto, onChange, onBlur, etichett
   );
 }
 
-function EsercizioDiario({ es, aperto, onToggle, entries, ultime, data, clientId, onSaved, libreria, onVideo, onSerieSpuntata, ultimo, mostraCiclo = true, inScarico = false, altraPalestra = false }) {
+function EsercizioDiario({ es, aperto, onToggle, entries, ultime, data, clientId, onSaved, libreria, onVideo, onSerieSpuntata, ultimo, mostraCiclo = true, inScarico = false, altraPalestra = false, storia = [], scarichi = [], cambi = [] }) {
   const nSerie = Math.max(1, Math.min(serieDi(es), 10));
   const [bozza, setBozza] = useState({}); // { "n-kg": testo }
   const [nota, setNota] = useState("");
@@ -4976,6 +4977,7 @@ function EsercizioDiario({ es, aperto, onToggle, entries, ultime, data, clientId
             {info && <button onClick={() => onVideo(info)} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold" style={{ background: "#E1EEFB", color: "#3F78B3" }}>▷ {info.video_url ? "Guarda il video" : "Tecnica"}</button>}
             <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold" style={{ background: "#E1EEFB", color: "#3F78B3" }}>◷ Recupero {fmtMmSs(rec)}</span>
           </div>
+          {!inScarico && !altraPalestra && <NotaProgressione es={es} storia={storia} scarichi={scarichi} cambi={cambi} />}
           <div className="grid gap-2 mt-3 text-center" style={{ gridTemplateColumns: "28px 1fr 1fr 44px", fontSize: 10, color: "#7a8da3", letterSpacing: ".06em" }}>
             <span></span><span>KG</span><span>RIP</span><span></span>
           </div>
@@ -5173,9 +5175,13 @@ function DiarioClienteNuovo({ clientId, onStorico, etichettaStorico = "Storico",
       // Dopo un aggiornamento del programma gli esercizi mantenuti hanno un id nuovo: i vecchi carichi si ritrovano per nome
       try {
         const nn = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[-_()]/g, " ").replace(/\s+/g, " ").trim();
-        const { data: tuttiEs } = await supabase.from("training_exercises").select("id, nome").eq("client_id", clientId);
+        const { data: tuttiEs } = await supabase.from("training_exercises").select("id, nome, training_day_id").eq("client_id", clientId);
+        const { data: giorniCl } = await supabase.from("training_days").select("id, nome").eq("client_id", clientId);
+        const nomeGiorno = {}; (giorniCl || []).forEach((g) => { nomeGiorno[g.id] = nn(g.nome); });
+        const giornoAttuale = nomeGiorno[giornoId] || "";
         const perNome = {};
-        (tuttiEs || []).forEach((x) => { const k = nn(x.nome); if (k) (perNome[k] = perNome[k] || []).push(x.id); });
+        // lo storico si ritrova per nome solo tra versioni dello stesso giorno (A con A, B con B): richiami e altri giorni restano separati
+        (tuttiEs || []).forEach((x) => { const k = nn(x.nome); if (!k) return; if (x.training_day_id && giornoAttuale && nomeGiorno[x.training_day_id] !== giornoAttuale) return; (perNome[k] = perNome[k] || []).push(x.id); });
         const mappaId = {}; // id vecchio -> id esercizio attuale
         [...es, ...pr].forEach((cur) => { (perNome[nn(cur.nome)] || []).forEach((vecchio) => { if (!ids.includes(vecchio)) mappaId[vecchio] = cur.id; }); });
         const vecchi = Object.keys(mappaId);
@@ -5353,6 +5359,7 @@ function DiarioClienteNuovo({ clientId, onStorico, etichettaStorico = "Storico",
             <EsercizioDiario key={es.id + data} es={es} aperto={aperti[es.id] ?? correnteKey === es.id}
               onToggle={() => setAperti((a) => ({ ...a, [es.id]: !(a[es.id] ?? correnteKey === es.id) }))}
               entries={entries.filter((e) => e.exercise_id === es.id)} ultime={ultimePer(es.id)} data={data} clientId={clientId}
+              storia={[...storicoEntries, ...storicoNome].filter((e) => e.exercise_id === es.id && e.data < data)} scarichi={scarCl} cambi={cambiCl}
               onSaved={caricaGiorno} libreria={libreria} onVideo={setInfoEs} onSerieSpuntata={onSerieSpuntata} mostraCiclo={sessoCl !== "M"} inScarico={scarCl.some((x) => data >= x.dal && data <= x.al)} altraPalestra={cambiCl.some((x) => x.dal === data)} />
           ))}
           {tuttiFatti ? (
@@ -5586,7 +5593,7 @@ function NotificheCliente({ client, onLetti }) {
 
   const carica = async () => {
     const { data } = await supabase.from("notifiche").select("*").eq("client_id", client.id).order("created_at", { ascending: false });
-    setNotifiche(data || []);
+    setNotifiche((data || []).filter((n) => !(n.stato === "letta" && (n.proposta_luogo || "").startsWith("promemoria_dato"))));
     setCaricando(false);
     // Tutto ciò che non richiede una risposta (note, promemoria, avvisi) risulta letto appena apri la sezione.
     const daLeggere = (data || []).filter((n) => n.tipo !== "proposta_lezione" && n.stato === "inviata");
@@ -5637,7 +5644,7 @@ function NotificheCliente({ client, onLetti }) {
             </>
           ) : (
             <>
-              <p className="font-medium text-slate-700 text-sm">{n.proposta_luogo === "promemoria_pacchetto" ? "Promemoria: pacchetto in scadenza" : n.proposta_luogo === "promemoria_check" ? "Promemoria: check in arrivo" : "Nota da Morgana"}</p>
+              <p className="font-medium text-slate-700 text-sm">{n.proposta_luogo === "promemoria_pacchetto" ? "Promemoria: pacchetto in scadenza" : n.proposta_luogo === "promemoria_check" ? "Promemoria: check in arrivo" : (n.proposta_luogo || "").startsWith("promemoria_dato") ? "Un piccolo promemoria ✨" : "Nota da Morgana"}</p>
               <p className="text-slate-600 text-sm">{n.messaggio}</p>
             </>
           )}
@@ -6176,6 +6183,7 @@ function ClientApp({ session, anteprima = null, onTornaCoach = null }) {
       const { data: nuStorico } = await supabase.from("nutrition_plans").select("*").eq("client_id", c.id).order("data_aggiornamento", { ascending: true });
       { const iniziati = (nuStorico || []).filter((r) => { const d = r.data_inizio || r.data_aggiornamento; return !d || d <= formatDataLocale(new Date()); }); setPianoStorico(iniziati); setPiano(pianoAttivo(iniziati)); }
       try { if (!anteprima) await generaPromemoriCliente(c); } catch (e) { /* non blocca mai il caricamento */ }
+      try { if (!anteprima) await generaPromemoriDati(c); } catch (e) { /* non blocca mai il caricamento */ }
       const { count } = await supabase.from("notifiche").select("id", { count: "exact", head: true }).eq("client_id", c.id).eq("stato", "inviata");
       setNonLette(count || 0);
       const { count: chatCount } = await supabase.from("messaggi").select("id", { count: "exact", head: true }).eq("client_id", c.id).eq("mittente", "coach").eq("letto", false);
@@ -11246,6 +11254,49 @@ async function generaPromemoriCliente(c) {
       if (nuova?.id) inviaPush({ evento: "nota", notifica_id: nuova.id });
     }
   }
+}
+
+// Promemoria gentili: passi, acqua e ciclo mai inseriti, oppure passi/acqua non segnati da più di un giorno
+async function generaPromemoriDati(c) {
+  const oggi = formatDataLocale(new Date());
+  const giorniFaD = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return formatDataLocale(d); };
+  const creato = c.created_at ? formatDataLocale(new Date(c.created_at)) : null;
+  if (creato && creato >= oggi) return; // cliente nuova: aspetto almeno un giorno
+  const gia = async (marker, giorni) => {
+    let q = supabase.from("notifiche").select("id").eq("client_id", c.id).eq("tipo", "nota").eq("proposta_luogo", marker).limit(1);
+    if (giorni) q = q.gte("created_at", new Date(Date.now() - giorni * 86400000).toISOString());
+    const { data } = await q.maybeSingle();
+    return !!data;
+  };
+  const manda = async (marker, messaggio) => {
+    const { data: nuova } = await supabase.from("notifiche").insert({ client_id: c.id, tipo: "nota", messaggio, proposta_data: oggi, proposta_luogo: marker, stato: "inviata", coach_vista: true }).select("id").single();
+    if (nuova?.id) inviaPush({ evento: "nota", notifica_id: nuova.id });
+  };
+  const ultimo = async (tabella, extra) => {
+    let q = supabase.from(tabella).select("data").eq("client_id", c.id).order("data", { ascending: false }).limit(1);
+    if (extra) q = extra(q);
+    const { data } = await q.maybeSingle();
+    return data?.data || null;
+  };
+  const controlla = async (chiave, nomeDato, tabella, extra, testoMai, testoPausa) => {
+    const ult = await ultimo(tabella, extra);
+    if (!ult) { if (!(await gia(`promemoria_dato_${chiave}_mai`, 0))) await manda(`promemoria_dato_${chiave}_mai`, testoMai); return; }
+    if (ult <= giorniFaD(2) && !(await gia(`promemoria_dato_${chiave}`, 3))) await manda(`promemoria_dato_${chiave}`, testoPausa);
+  };
+  try {
+    await controlla("passi", "passi", "passi_giorni", (q) => q.gt("passi", 0),
+      "Ciao ✨ Dalla Home puoi segnare i tuoi passi giornalieri, bastano pochi secondi 🫶🏻 Mi aiutano a seguirti meglio!",
+      "Non vedo i tuoi passi da qualche giorno 🫶🏻 Quando riesci segnali dalla Home, mi aiutano a seguirti meglio ✨");
+    await controlla("acqua", "acqua", "acqua_giorni", (q) => q.gt("ml", 0),
+      "Ciao ✨ Dalla Home puoi segnare anche l'acqua che bevi durante la giornata 💧 Basta un tocco!",
+      "Da qualche giorno non hai segnato l'acqua 💧 Quando riesci aggiornala dalla Home, un bicchiere alla volta ✨");
+    let imp = null;
+    try { const { data } = await supabase.from("ciclo_impostazioni").select("*").eq("client_id", c.id).maybeSingle(); imp = data || null; } catch (e) { imp = null; }
+    if (cicloAttivoPer(c, imp) && !(await gia("promemoria_dato_ciclo_mai", 0))) {
+      const { count } = await supabase.from("ciclo_mestruale").select("id", { count: "exact", head: true }).eq("client_id", c.id);
+      if (!count) await manda("promemoria_dato_ciclo_mai", "Se ti va, segna l'inizio del tuo ultimo ciclo nella sezione \"Il mio ciclo\" 🫶🏻 Mi aiuta ad adattare allenamento e consigli alla tua fase ✨");
+    }
+  } catch (e) { /* non blocca mai il caricamento */ }
 }
 
 function ChatMessaggi({ clientId, ruolo, onLetti, nomeCliente = "" }) {
