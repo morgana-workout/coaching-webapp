@@ -6030,8 +6030,9 @@ function ChatBolla({ chiave, conteggio = 0, titolo, onChiudi, children }) {
 
 // Per le clienti con lingua "en": traduce in inglese tutto ciò che compare a schermo (anche i testi scritti da Morgana).
 // Le traduzioni si salvano una volta sola in una tabella condivisa (traduzioni) e poi si riusano senza costi.
-function TraduttoreEn() {
+function TraduttoreEn({ radiceId = null }) {
   useEffect(() => {
+    const radiceEl = () => (radiceId && document.getElementById(radiceId)) || radiceEl();
     document.documentElement.lang = "en";
     const CH = "traduzioni_en_v1";
     let cache = {};
@@ -6059,7 +6060,7 @@ function TraduttoreEn() {
       inVolo = true;
       try {
         const { data } = await supabase.functions.invoke("traduci", { body: { testi: lotto } });
-        if (data?.tr && vivo) { Object.assign(cache, data.tr); salva(); scansiona(document.body); }
+        if (data?.tr && vivo) { Object.assign(cache, data.tr); salva(); scansiona(radiceEl()); }
       } catch (e) { /* riprova più tardi */ }
       inVolo = false;
       if (coda.size && vivo) timer = setTimeout(spedisci, 400);
@@ -6100,13 +6101,13 @@ function TraduttoreEn() {
         else r.addedNodes.forEach((n) => scansiona(n));
       });
     });
-    scansiona(document.body);
-    obs.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ATTR });
+    scansiona(radiceEl());
+    obs.observe(radiceEl(), { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ATTR });
     (async () => {
       try {
         const righe = await leggiTutto(() => supabase.from("traduzioni").select("it, en").order("it"));
         if (!vivo) return;
-        righe.forEach((r) => { cache[r.it] = r.en; }); salva(); scansiona(document.body);
+        righe.forEach((r) => { cache[r.it] = r.en; }); salva(); scansiona(radiceEl());
       } catch (e) { /* senza tabella: si traduce comunque al volo */ }
     })();
     return () => { vivo = false; obs.disconnect(); clearTimeout(timer); clearTimeout(tSalva); document.documentElement.lang = "it"; };
@@ -6114,7 +6115,7 @@ function TraduttoreEn() {
   return null;
 }
 
-function ClientApp({ session, anteprima = null, onTornaCoach = null }) {
+function ClientApp({ session, anteprima = null, onTornaCoach = null, forzaEn = false }) {
   const [tab, setTab] = useState("home");
   const [client, setClient] = useState(null);
   const [checkins, setCheckins] = useState([]);
@@ -6219,7 +6220,7 @@ function ClientApp({ session, anteprima = null, onTornaCoach = null }) {
 
   return (
     <div className="h-[100dvh] flex flex-col bg-slate-50 max-w-md mx-auto" style={ePeriodoNatale() ? { background: "#f4f9ff" } : undefined}>
-      {client.lingua === "en" && !anteprima && <TraduttoreEn />}
+      {client.lingua === "en" && (!anteprima || forzaEn) && <TraduttoreEn radiceId={anteprima ? "anteprima-radice-en" : null} />}
       {ePeriodoNatale() && tab === "home" && <NeveNatale />}
       {ePeriodoNatale() && <div aria-hidden="true" className="flex-shrink-0" style={{ height: 3, background: "repeating-linear-gradient(90deg,#B3262E 0 8px,#ffffff 8px 16px,#27466D 16px 24px)" }} />}
       <div className="flex items-center justify-between px-5 pt-5 flex-shrink-0">
@@ -6517,6 +6518,7 @@ function ImportaNutrizioneCSV({ clientId, onFatto }) {
 // Solo coach: apre la schermata della cliente così come la vede lei (senza chat e notifiche, per non segnarle come lette).
 function AnteprimaCliente({ client }) {
   const [aperta, setAperta] = useState(false);
+  const [inEn, setInEn] = useState(false);
   return (
     <>
       <button onClick={() => setAperta(true)} className="w-full border border-sky-200 bg-sky-50 text-sky-700 text-sm font-medium rounded-xl py-2.5"><Ic n="eye"/> Vedi l’app come la vede {client.nome}</button>
@@ -6524,9 +6526,12 @@ function AnteprimaCliente({ client }) {
         <div className="fixed inset-0 z-[90] bg-slate-200 flex flex-col">
           <div className="flex-shrink-0 bg-slate-100 text-slate-900 text-xs px-4 py-2 flex items-center justify-between gap-3">
             <span><Ic n="eye"/> Anteprima di {client.nome}: guarda soltanto, quello che inserisci qui finisce nei suoi dati.</span>
-            <button onClick={() => setAperta(false)} className="flex-shrink-0 bg-white border border-slate-300 rounded-lg px-3 py-1 font-medium">Esci</button>
+            <div className="flex-shrink-0 flex items-center gap-2">
+              {client.lingua === "en" && <button onClick={() => setInEn((v) => !v)} className="bg-white border border-slate-300 rounded-lg px-3 py-1 font-medium">{inEn ? "Vedi in italiano" : "Vedi in inglese"}</button>}
+              <button onClick={() => setAperta(false)} className="bg-white border border-slate-300 rounded-lg px-3 py-1 font-medium">Esci</button>
+            </div>
           </div>
-          <div className="flex-1 min-h-0 [&>div]:!h-full"><ClientApp session={null} anteprima={client} /></div>
+          <div id="anteprima-radice-en" key={inEn ? "en" : "it"} className="flex-1 min-h-0 [&>div]:!h-full"><ClientApp session={null} anteprima={client} forzaEn={inEn} /></div>
         </div>,
         document.body
       )}
@@ -11973,6 +11978,7 @@ function ListaAttesaPubblica() {
       if (error.code === "23505") { setStato("doppia"); return; }
       setErrore("Non siamo riusciti a iscriverti, riprova tra un attimo 🫶🏻"); setStato("form"); return;
     }
+    try { supabase.functions.invoke("avvisa-lista-attesa", { body: {} }).catch(() => {}); } catch (e) { /* l'iscrizione è già salvata */ }
     setStato("fatto");
   };
   const campo = "w-full border rounded-xl px-3 py-2.5 text-sm bg-white";
@@ -16846,6 +16852,7 @@ function AdminList({ clients, onSelect, onChanged, vista, setVista, backupInCors
   const [candidatureNuove, setCandidatureNuove] = useState(0);
   const [sfideDaFare, setSfideDaFare] = useState(0);
   const [salaDaPrenotare, setSalaDaPrenotare] = useState(0);
+  const [lezioniNuove, setLezioniNuove] = useState(0);
 
   const caricaNonLetteCoach = async () => {
     const { count: r } = await supabase.from("calendar_events").select("id", { count: "exact", head: true }).eq("stato", "richiesta");
@@ -16861,11 +16868,41 @@ function AdminList({ clients, onSelect, onChanged, vista, setVista, backupInCors
       setSalaDaPrenotare(new Set((lz || []).filter((e) => e.stato !== "annullata" && e.stato !== "persa" && e.stato !== "richiesta").map((e) => (e.gruppo_id ? `${e.gruppo_id}|${e.data}|${e.ora}` : e.id))).size);
     } catch (e) { /* non blocca mai il caricamento */ }
   };
+  // "Novità non ancora viste": il pallino di Lezioni e Lista d'attesa sparisce appena apri la sezione e torna solo con una richiesta o un'iscrizione nuova
+  const leggiVista = async (chiave) => {
+    let a = null, b = null;
+    try { a = localStorage.getItem(`coach_vista_${chiave}`); } catch (e) { /* ignora */ }
+    try { const { data } = await supabase.from("coach_viste").select("vista_il").eq("chiave", chiave).maybeSingle(); b = data?.vista_il || null; } catch (e) { /* ignora */ }
+    return [a, b].filter(Boolean).sort().pop() || null;
+  };
+  const marcaVista = async (chiave) => {
+    const ora = new Date().toISOString();
+    try { localStorage.setItem(`coach_vista_${chiave}`, ora); } catch (e) { /* ignora */ }
+    try { await supabase.from("coach_viste").upsert({ chiave, vista_il: ora }); } catch (e) { /* ignora */ }
+  };
   const caricaCandidatureNuove = async () => {
-    const { count } = await supabase.from("lista_attesa").select("id", { count: "exact", head: true }).eq("contattata", false).is("client_id", null);
+    const dal = await leggiVista("lista_attesa");
+    let q = supabase.from("lista_attesa").select("id", { count: "exact", head: true }).eq("contattata", false).is("client_id", null);
+    if (dal) q = q.gt("created_at", dal);
+    const { count } = await q;
     setCandidatureNuove(count || 0);
   };
-  useEffect(() => { caricaNonLetteCoach(); caricaCandidatureNuove(); }, [vista]);
+  const caricaLezioniNuove = async () => {
+    try {
+      const dal = await leggiVista("lezioni");
+      let q = supabase.from("calendar_events").select("id", { count: "exact", head: true }).eq("tipo", "lezione").eq("stato", "richiesta");
+      if (dal) q = q.gt("created_at", dal);
+      const { count } = await q;
+      setLezioniNuove(count || 0);
+    } catch (e) { /* non blocca mai il caricamento */ }
+  };
+  useEffect(() => {
+    (async () => {
+      if (vista === "candidature") { await marcaVista("lista_attesa"); setCandidatureNuove(0); }
+      else if (vista === "lezioni") { await marcaVista("lezioni"); setLezioniNuove(0); }
+      caricaNonLetteCoach(); caricaCandidatureNuove(); caricaLezioniNuove();
+    })();
+  }, [vista]);
 
   // I clienti archiviati (percorso non attivo) restano fuori da liste, calendario, promemoria e
   // rinnovi finché non vengono riattivati — ma restano recuperabili con "Mostra archiviati".
@@ -16947,7 +16984,7 @@ function AdminList({ clients, onSelect, onChanged, vista, setVista, backupInCors
 
       {(() => {
         const voci = [
-          { k: "oggi", l: "Oggi" }, { k: "lista", l: "Lista" }, { k: "calendario", l: "Calendario" }, { k: "lezioni", l: "Lezioni", b: salaDaPrenotare },
+          { k: "oggi", l: "Oggi" }, { k: "lista", l: "Lista" }, { k: "calendario", l: "Calendario" }, { k: "lezioni", l: "Lezioni", b: lezioniNuove },
           { k: "notifiche", l: "Notifiche", b: nonLetteCoach + nuoveDaCompletare.length + promemoriaDomani.length },
           { k: "guadagni", l: "Guadagni" }, { k: "candidature", l: "Lista d'attesa", b: candidatureNuove },
           { k: "chat", l: "Appunti", b: chatNonLette }, { k: "statistiche", l: "Statistiche" },
