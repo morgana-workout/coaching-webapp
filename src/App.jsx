@@ -7,6 +7,7 @@ import { createPortal } from "react-dom";
 import { supabase } from "./supabaseClient";
 import DiarioKcal from "./DiarioKcal";
 import { AcquaCliente, AcquaCoach } from "./Acqua";
+import { OggiRapido, PassiCoach } from "./OggiRapido";
 import CicloCliente, { cicloAttivoPer, fasePerData } from "./Ciclo";
 import AnalisiCibo from "./AnalisiCibo";
 import MessaggioPronto from "./MessaggioPronto";
@@ -1019,7 +1020,7 @@ function BottoneAvvento({ giorno, etichetta, className, style, children }) {
   );
 }
 
-function ClientHome({ client, onAggiornato, menu = [], onApri, lezioneProssima = null }) {
+function ClientHome({ client, onAggiornato, menu = [], onApri, lezioneProssima = null, soloLettura = false }) {
   const [prenotaAperto, setPrenotaAperto] = useState(false);
   const [profiloAperto, setProfiloAperto] = useState(false);
   const [inviata, setInviata] = useState(false);
@@ -1095,6 +1096,8 @@ function ClientHome({ client, onAggiornato, menu = [], onApri, lezioneProssima =
       </div>
 
       <ConsensiCliente client={client} posizione="alto" />
+
+      <OggiRapido client={client} onApri={onApri} menu={menu} soloLettura={soloLettura} />
 
       {!isBulb && lezioneProssima && (
         <button onClick={() => (lezioneProssima.stato === "confermato" ? setSheetLezione(lezioneProssima) : onApri?.("lezioni"))} className="w-full text-left">
@@ -1231,7 +1234,7 @@ function ClientHome({ client, onAggiornato, menu = [], onApri, lezioneProssima =
 
       {menu.length > 0 && (
         <div className="grid grid-cols-2 gap-3">
-          {menu.filter((m) => !client.gruppo_id || ["log", "progressi", "extra"].includes(m.key)).map((m) => (
+          {menu.filter((m) => !["log", "kcal", "nutrizione"].includes(m.key)).filter((m) => !client.gruppo_id || ["progressi", "extra"].includes(m.key)).map((m) => (
             <button key={m.key} onClick={() => onApri(m.key)}
               className="relative bg-white border border-slate-200 shadow-sm rounded-xl px-3 py-3 flex items-center gap-2.5 text-left active:bg-slate-50">
               <span className="relative text-sky-500">
@@ -5577,7 +5580,7 @@ function DiarioClienteHost({ clientId, isAdmin = false }) {
   );
 }
 
-function NotificheCliente({ client }) {
+function NotificheCliente({ client, onLetti }) {
   const [notifiche, setNotifiche] = useState([]);
   const [caricando, setCaricando] = useState(true);
 
@@ -5585,8 +5588,10 @@ function NotificheCliente({ client }) {
     const { data } = await supabase.from("notifiche").select("*").eq("client_id", client.id).order("created_at", { ascending: false });
     setNotifiche(data || []);
     setCaricando(false);
-    const daLeggere = (data || []).filter((n) => n.tipo === "nota" && n.stato === "inviata");
+    // Tutto ciò che non richiede una risposta (note, promemoria, avvisi) risulta letto appena apri la sezione.
+    const daLeggere = (data || []).filter((n) => n.tipo !== "proposta_lezione" && n.stato === "inviata");
     if (daLeggere.length) await supabase.from("notifiche").update({ stato: "letta" }).in("id", daLeggere.map((n) => n.id));
+    onLetti?.();
   };
   useEffect(() => { carica(); }, [client.id]);
 
@@ -6120,6 +6125,13 @@ function ClientApp({ session, anteprima = null, onTornaCoach = null }) {
       setChatNonLetti(count || 0);
     } catch (e) { /* ignora */ }
   };
+  const contaNotifiche = async () => {
+    try {
+      if (!client || anteprima) return;
+      const { count } = await supabase.from("notifiche").select("id", { count: "exact", head: true }).eq("client_id", client.id).eq("stato", "inviata");
+      setNonLette(count || 0);
+    } catch (e) { /* ignora */ }
+  };
   useEffect(() => {
     if (!client || anteprima) return;
     const t = setInterval(contaChat, 20000);
@@ -6218,11 +6230,11 @@ function ClientApp({ session, anteprima = null, onTornaCoach = null }) {
         )}
       </div>
       <PullToRefresh onRefresh={carica} ownScroll className="flex-1">
-        {tab === "home" && <ClientHome client={client} onAggiornato={carica} menu={nav.filter((n) => n.key !== "home")} onApri={setTab} lezioneProssima={lezioneProssima} />}
+        {tab === "home" && <ClientHome client={client} onAggiornato={carica} menu={nav.filter((n) => n.key !== "home")} onApri={setTab} lezioneProssima={lezioneProssima} soloLettura={!!anteprima} />}
         {tab === "checkin" && <ClientCheckin client={client} onInviato={carica} />}
         {tab === "lezioni" && <LeMieLezioni client={client} />}
         {tab === "esercizi" && isBulbNav && <EserciziCliente />}
-        {tab === "notifiche" && <NotificheCliente client={client} />}
+        {tab === "notifiche" && <NotificheCliente client={client} onLetti={contaNotifiche} />}
         {tab === "chat" && <div className="px-5 pt-6 pb-24 space-y-4"><p className="text-lg font-semibold text-slate-800">Appunti con Morgana</p><AppuntiPagina clientId={client.id} ruolo="cliente" nomeCliente={client.nome} onLetti={() => { setChatNonLetti(0); contaChat(); }} /></div>}
         {tab === "log" && <><div className="px-5 pt-4"><RiepilogoSettimana client={client} /></div><DiarioClienteHost clientId={client.id} /></>}
         {tab === "progressi" && client.gruppo_id && <div className="px-5 pt-6 pb-24 space-y-5"><h1 className="text-xl font-semibold text-slate-800">I tuoi progressi</h1><ProgressiCarichi clientId={client.id} /></div>}
@@ -9406,6 +9418,7 @@ function AdminClientDetail({ clientId, onBack, onChanged }) {
           <QuadroGenerale client={client} checkins={checkins} />
           {(client.tipo_servizio === "online" || client.tipo_servizio === "ibrido") && !client.gruppo_id && <BilancioEscludiCliente client={client} />}
           <AcquaCoach clientId={client.id} nome={client.nome} />
+          <PassiCoach clientId={client.id} nome={client.nome} />
           <AndamentoCliente client={client} checkins={checkins} />
           <ValutazioneEstetica client={client} checkins={checkins} />
           <div className="grid lg:grid-cols-3 gap-4 items-start">
