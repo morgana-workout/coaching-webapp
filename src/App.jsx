@@ -6241,11 +6241,11 @@ function ClientApp({ session, anteprima = null, onTornaCoach = null }) {
         {tab === "progressi" && !client.gruppo_id && <ClientProgress checkins={checkins} altezza={client.altezza_cm} sesso={client.sesso} eta={calcolaEta(client.data_nascita) ?? client.eta} obiettivo={client.obiettivo_attuale} obiettivoDal={client.obiettivo_dal} clientId={client.id} />}
         {(tab === "kcal" || tab === "nutrizione") && (client.nutrizione_attiva !== false || client.kcal_attivo !== false || client.seguita_da_nutrizionista) && (
           <div className="px-5 pt-6 pb-24">
-            {(client.kcal_attivo === false || client.seguita_da_nutrizionista) && <div className="mb-4"><AcquaCliente clientId={client.id} /></div>}
             <DiarioKcal clientId={client.id} vistaIniziale={tab === "nutrizione" ? "piano" : "diario"}
               senzaDiario={client.kcal_attivo === false}
               soloPianoERicette={!!client.seguita_da_nutrizionista}
               pianoNode={client.nutrizione_attiva !== false || client.seguita_da_nutrizionista ? <ClientNutrizione piano={piano} storico={pianoStorico} daNutrizionista={!!client.seguita_da_nutrizionista} /> : null} />
+            {(client.kcal_attivo === false || client.seguita_da_nutrizionista) && <div className="mt-4"><AcquaCliente clientId={client.id} /></div>}
           </div>
         )}
         {tab === "ciclo" && <div className="px-5 pt-6 pb-24 space-y-4"><p className="text-lg font-semibold text-slate-800">Il mio ciclo</p><CicloCliente client={client} /></div>}

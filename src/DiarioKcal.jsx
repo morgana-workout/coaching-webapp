@@ -174,12 +174,12 @@ export default function DiarioKcal({ clientId, isAdmin = false, pianoNode = null
               </div>
               <button onClick={() => setDate(addDays(date, 7))} className="w-7 h-14 flex items-center justify-center" style={{ color: "#7a8da3" }}><ChevronRight size={18} /></button>
             </div>
-            {date === todayStr() && <AcquaCliente clientId={clientId} />}
             <DiarioGiorno compatto
               clientId={clientId} isAdmin={isAdmin} date={date} setDate={setDate}
               foods={foods} vociGiorno={vociOggi} vociIeri={vociPerGiorno[addDays(date, -1)] || []}
               obiettivo={giornoPiano.ob} onCambiato={carica} ricette={ricette} pasti={pasti}
             />
+            {date === todayStr() && <AcquaCliente clientId={clientId} />}
           </>
         )}
         {sez === "piano" && pianoNode}
