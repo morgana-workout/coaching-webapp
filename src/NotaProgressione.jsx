@@ -46,7 +46,7 @@ export function analisiStallo(es, storia, scarichi, cambi) {
 export default function NotaProgressione({ es, storia, scarichi, cambi }) {
   const chiave = `prog_ok_${es.id}`;
   const [, rinfresca] = useState(0);
-  const a = analisiStallo(es, storia, scarichi, cambi);
+  const a = es.a_tempo ? null : analisiStallo(es, storia, scarichi, cambi);
   if (!a) return null;
   let visto = null;
   try { visto = JSON.parse(localStorage.getItem(chiave) || "null"); } catch (e) { visto = null; }

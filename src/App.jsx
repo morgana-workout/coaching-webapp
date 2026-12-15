@@ -3385,7 +3385,7 @@ function partiSuperset(nome) {
   const parti = pulito.split("+").map((x) => x.trim()).filter(Boolean);
   return parti.length >= 2 && !/^\s*\+/.test(pulito) ? parti.slice(0, 4) : [];
 }
-function RigaSerieAllenamento({ exerciseId, data, clientId, numeroSerie, entry, onSaved, etichetta = "", parti = [] }) {
+function RigaSerieAllenamento({ exerciseId, data, clientId, numeroSerie, entry, onSaved, etichetta = "", parti = [], aTempo = false }) {
   const [extra, setExtra] = useState(entry?.extra || {});
   const [kg, setKg] = useState(entry?.kg ?? "");
   const [rip, setRip] = useState(entry?.ripetizioni ?? "");
@@ -3429,10 +3429,10 @@ function RigaSerieAllenamento({ exerciseId, data, clientId, numeroSerie, entry, 
     <div className="flex flex-col gap-1">
       <div className="flex gap-1 items-center">
       <span className="text-[9px] text-slate-300 w-2.5 flex-shrink-0" title={etichetta}>{etichetta ? etichetta[0] : numeroSerie}</span>
-      <input type="number" step="0.5" value={kg} onChange={(e) => setKg(e.target.value)} onBlur={salva} disabled={salvando}
-        placeholder="kg" className="w-1/2 min-w-0 text-center border border-slate-200 rounded px-1 py-1 text-xs" />
+      {!aTempo && <input type="number" step="0.5" value={kg} onChange={(e) => setKg(e.target.value)} onBlur={salva} disabled={salvando}
+        placeholder="kg" className="w-1/2 min-w-0 text-center border border-slate-200 rounded px-1 py-1 text-xs" />}
       <input value={rip} onChange={(e) => setRip(e.target.value)} onBlur={salva} disabled={salvando}
-        placeholder="rip" className="w-1/2 min-w-0 text-center border border-slate-200 rounded px-1 py-1 text-xs" />
+        placeholder={aTempo ? "sec" : "rip"} className={`${aTempo ? "w-full" : "w-1/2"} min-w-0 text-center border border-slate-200 rounded px-1 py-1 text-xs`} />
       </div>
       {parti.slice(1).map((nomeP, k) => {
         const pk = String(k + 2);
@@ -3472,7 +3472,7 @@ function etichettaSerie(es, n) {
   if (es.tecnica === "top_back" && (es.serie_top || 0) > 0) return n <= es.serie_top ? "TOP" : "BACK";
   return "";
 }
-function CellaAllenamento({ exerciseId, data, clientId, entries, serieRichieste, etichette = [], onSaved, parti = [] }) {
+function CellaAllenamento({ exerciseId, data, clientId, entries, serieRichieste, etichette = [], onSaved, parti = [], aTempo = false }) {
   const nSerie = Math.max(1, Math.min(serieRichieste, 10));
   const primaRigaConNota = entries.find((e) => e.note) || entries.find((e) => e.numero_serie === 1) || entries[0];
   const [nota, setNota] = useState(primaRigaConNota?.note ?? "");
@@ -3499,7 +3499,7 @@ function CellaAllenamento({ exerciseId, data, clientId, entries, serieRichieste,
         const entry = entries.find((e) => e.numero_serie === numeroSerie);
         return (
           <RigaSerieAllenamento key={numeroSerie} exerciseId={exerciseId} data={data} clientId={clientId}
-            numeroSerie={numeroSerie} entry={entry} onSaved={onSaved} etichetta={etichette[i]} parti={parti} />
+            numeroSerie={numeroSerie} entry={entry} onSaved={onSaved} etichetta={etichette[i]} parti={aTempo ? [] : parti} aTempo={aTempo} />
         );
       })}
       <input value={nota} onChange={(e) => setNota(e.target.value)} onBlur={salvaNota} disabled={salvandoNota}
@@ -4113,6 +4113,12 @@ function GiornoAllenamento({ clientId, giorno, onGiornoRinominato, libreriaVideo
                       </div>
                     )}
                     {isAdmin && (
+                      <label className="flex items-center gap-1.5 text-[11px] text-slate-400 mt-1">
+                        <input type="checkbox" defaultChecked={!!es.a_tempo} onChange={(e) => aggiornaEsercizioCampo(es.id, "a_tempo", e.target.checked)} />
+                        A tempo: la cliente segna i secondi, non kg e ripetizioni
+                      </label>
+                    )}
+                    {isAdmin && (
                       <label className="flex items-center gap-1 text-[11px] text-slate-400 mt-1">Recupero (sec)
                         <input type="number" min="0" step="5" defaultValue={es.recupero_sec || ""} placeholder="90"
                           onBlur={(e) => { const v = e.target.value ? Number(e.target.value) : null; if (v !== (es.recupero_sec || null)) aggiornaEsercizioCampo(es.id, "recupero_sec", v); }}
@@ -4128,7 +4134,7 @@ function GiornoAllenamento({ clientId, giorno, onGiornoRinominato, libreriaVideo
                     const entriesCella = entries.filter((en) => en.exercise_id === es.id && en.data === d);
                     return (
                       <td key={d} className="px-2 py-2 text-center">
-                        <CellaAllenamento exerciseId={es.id} data={d} clientId={clientId} entries={entriesCella} serieRichieste={serieDi(es)} etichette={Array.from({ length: 10 }).map((_, i) => etichettaSerie(es, i + 1))} onSaved={carica} parti={partiSuperset(es.nome)} />
+                        <CellaAllenamento exerciseId={es.id} data={d} clientId={clientId} entries={entriesCella} serieRichieste={serieDi(es)} etichette={Array.from({ length: 10 }).map((_, i) => etichettaSerie(es, i + 1))} onSaved={carica} parti={partiSuperset(es.nome)} aTempo={!!es.a_tempo} />
                       </td>
                     );
                   })}
@@ -4838,6 +4844,8 @@ function BarraTimer({ timer, onChange, onVai }) {
   );
 }
 
+// Prescrizione di un esercizio a tempo: "45" -> "45 sec", "1" -> "1 min", testo libero ("2 min", "30 sec per lato") invariato
+const etichettaTempo = (t) => { const x = String(t ?? "").trim(); if (!/^\d+([.,]\d+)?$/.test(x)) return x; return Number(x.replace(",", ".")) >= 10 ? `${x} sec` : `${x} min`; };
 function CasellaNumero({ valore, suggerimento, fatto, onChange, onBlur, etichetta }) {
   const vuoto = valore === "" || valore == null;
   return (
@@ -4965,7 +4973,7 @@ function EsercizioDiario({ es, aperto, onToggle, entries, ultime, data, clientId
         <div className="min-w-0">
           <h3 className="font-bold text-base leading-snug" style={{ color: "#27466D" }}>{es.nome}{fatteTot === nSerie ? " ✓" : ""}</h3>
           <p className="text-xs mt-0.5" style={{ color: "#7a8da3" }}>
-            {es.tecnica === "top_back" && es.serie_top > 0 ? `${es.serie_top} top set + ${es.serie_backoff || 0} back-off` : `${nSerie} serie`}{es.ripetizioni ? ` × ${es.ripetizioni}` : ""}{es.tecnica && es.tecnica !== "top_back" ? ` · ${nomeTecnica(es.tecnica)}` : ""}{notaCoach ? ` · ${notaCoach}` : ""}
+            {es.tecnica === "top_back" && es.serie_top > 0 ? `${es.serie_top} top set + ${es.serie_backoff || 0} back-off` : `${nSerie} serie`}{es.ripetizioni ? ` × ${es.a_tempo ? etichettaTempo(es.ripetizioni) : es.ripetizioni}` : ""}{es.tecnica && es.tecnica !== "top_back" ? ` · ${nomeTecnica(es.tecnica)}` : ""}{notaCoach ? ` · ${notaCoach}` : ""}
             {!aperto && fatteTot > 0 ? ` · ${fatteTot}/${nSerie} fatte` : ""}
           </p>
         </div>
@@ -4978,8 +4986,8 @@ function EsercizioDiario({ es, aperto, onToggle, entries, ultime, data, clientId
             <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold" style={{ background: "#E1EEFB", color: "#3F78B3" }}>◷ Recupero {fmtMmSs(rec)}</span>
           </div>
           {!inScarico && !altraPalestra && <NotaProgressione es={es} storia={storia} scarichi={scarichi} cambi={cambi} />}
-          <div className="grid gap-2 mt-3 text-center" style={{ gridTemplateColumns: "28px 1fr 1fr 44px", fontSize: 10, color: "#7a8da3", letterSpacing: ".06em" }}>
-            <span></span><span>KG</span><span>RIP</span><span></span>
+          <div className="grid gap-2 mt-3 text-center" style={{ gridTemplateColumns: es.a_tempo ? "28px 1fr 44px" : "28px 1fr 1fr 44px", fontSize: 10, color: "#7a8da3", letterSpacing: ".06em" }}>
+            {es.a_tempo ? <><span></span><span>SECONDI</span><span></span></> : <><span></span><span>KG</span><span>RIP</span><span></span></>}
           </div>
           {parti.length > 1 && <p className="text-xs mt-1.5" style={{ color: "#3F78B3" }}>Superserie: segna carico e ripetizioni di ogni esercizio, in alternanza ✨</p>}
           <div className="space-y-2 mt-1">
@@ -4995,11 +5003,11 @@ function EsercizioDiario({ es, aperto, onToggle, entries, ultime, data, clientId
               return (
                 <div key={n} className={parti.length > 1 ? "rounded-2xl p-1.5 space-y-1.5" : ""} style={parti.length > 1 ? { background: "#F5FAFE" } : undefined}>
                 {parti.length > 1 && <p className="text-[11px] font-semibold pl-8 truncate" style={{ color: "#3F78B3" }}>A · {parti[0]}</p>}
-                <div id={`serie-${es.id}-${n}`} className="grid gap-2 items-center" style={{ gridTemplateColumns: "28px 1fr 1fr 44px" }}>
+                <div id={`serie-${es.id}-${n}`} className="grid gap-2 items-center" style={{ gridTemplateColumns: es.a_tempo ? "28px 1fr 44px" : "28px 1fr 1fr 44px" }}>
                   <span className="text-center font-bold leading-tight" style={{ color: "#7a8da3" }}>{n}{etichettaSerie(es, n) && <span className="block font-semibold" style={{ fontSize: 8, color: "#3F78B3" }}>{etichettaSerie(es, n) === "TOP" ? "TOP" : "BACK"}</span>}</span>
-                  <CasellaNumero valore={valore(n, "kg")} suggerimento={ok ? null : u.kg} fatto={ok} etichetta={`Chilogrammi serie ${n}`}
-                    onChange={(v) => setBozza((b) => ({ ...b, [`${n}-kg`]: v }))} onBlur={() => alBlur(n)} />
-                  <CasellaNumero valore={valore(n, "rip")} suggerimento={ok ? null : u.ripetizioni} fatto={ok} etichetta={`Ripetizioni serie ${n}`}
+                  {!es.a_tempo && <CasellaNumero valore={valore(n, "kg")} suggerimento={ok ? null : u.kg} fatto={ok} etichetta={`Chilogrammi serie ${n}`}
+                    onChange={(v) => setBozza((b) => ({ ...b, [`${n}-kg`]: v }))} onBlur={() => alBlur(n)} />}
+                  <CasellaNumero valore={valore(n, "rip")} suggerimento={ok ? null : u.ripetizioni} fatto={ok} etichetta={es.a_tempo ? `Secondi serie ${n}` : `Ripetizioni serie ${n}`}
                     onChange={(v) => setBozza((b) => ({ ...b, [`${n}-rip`]: v }))} onBlur={() => alBlur(n)} />
                   <button onClick={() => spunta(n)} aria-label={ok ? "Serie fatta" : "Segna come fatta"}
                     className="rounded-full flex items-center justify-center"
@@ -6115,7 +6123,9 @@ function TraduttoreEn({ radiceId = null }) {
   return null;
 }
 
-function ClientApp({ session, anteprima = null, onTornaCoach = null, forzaEn = false }) {
+function ClientApp({ session, anteprima = null, onTornaCoach = null, forzaEn = true }) {
+  // anteprima della coach: solo visione, niente viene salvato (vedi supabaseClient.js)
+  React.useLayoutEffect(() => { if (!anteprima) return; window.__soloLettura = true; return () => { window.__soloLettura = false; }; }, [!!anteprima]);
   const [tab, setTab] = useState("home");
   const [client, setClient] = useState(null);
   const [checkins, setCheckins] = useState([]);
@@ -6128,20 +6138,20 @@ function ClientApp({ session, anteprima = null, onTornaCoach = null, forzaEn = f
   const [cicloImp, setCicloImp] = useState(null);
   const contaChat = async () => {
     try {
-      if (!client || anteprima) return;
+      if (!client) return;
       const { count } = await supabase.from("appunti").select("client_id", { count: "exact", head: true }).eq("client_id", client.id).eq("nuovo_per_cliente", true);
       setChatNonLetti(count || 0);
     } catch (e) { /* ignora */ }
   };
   const contaNotifiche = async () => {
     try {
-      if (!client || anteprima) return;
+      if (!client) return;
       const { count } = await supabase.from("notifiche").select("id", { count: "exact", head: true }).eq("client_id", client.id).eq("stato", "inviata");
       setNonLette(count || 0);
     } catch (e) { /* ignora */ }
   };
   useEffect(() => {
-    if (!client || anteprima) return;
+    if (!client) return;
     const t = setInterval(contaChat, 20000);
     return () => clearInterval(t);
   }, [client?.id]);
@@ -6216,7 +6226,7 @@ function ClientApp({ session, anteprima = null, onTornaCoach = null, forzaEn = f
     ...(isBulbNav ? [{ key: "esercizi", label: "Esercizi", icon: Search }] : []),
     { key: "extra", label: "Extra", icon: BookOpen },
     { key: "chat", label: "Appunti con Morgana", icon: MessageCircle, badge: chatNonLetti },
-  ].filter((n) => !anteprima || (n.key !== "chat" && n.key !== "notifiche"));
+  ];
 
   return (
     <div className="h-[100dvh] flex flex-col bg-slate-50 max-w-md mx-auto" style={ePeriodoNatale() ? { background: "#f4f9ff" } : undefined}>
@@ -6239,7 +6249,7 @@ function ClientApp({ session, anteprima = null, onTornaCoach = null, forzaEn = f
         )}
       </div>
       <PullToRefresh onRefresh={carica} ownScroll className="flex-1">
-        {tab === "home" && <ClientHome client={client} onAggiornato={carica} menu={nav.filter((n) => n.key !== "home")} onApri={setTab} lezioneProssima={lezioneProssima} soloLettura={!!anteprima} />}
+        {tab === "home" && <ClientHome client={client} onAggiornato={carica} menu={nav.filter((n) => n.key !== "home")} onApri={setTab} lezioneProssima={lezioneProssima} />}
         {tab === "checkin" && <ClientCheckin client={client} onInviato={carica} />}
         {tab === "lezioni" && <LeMieLezioni client={client} />}
         {tab === "esercizi" && isBulbNav && <EserciziCliente />}
@@ -6518,14 +6528,14 @@ function ImportaNutrizioneCSV({ clientId, onFatto }) {
 // Solo coach: apre la schermata della cliente così come la vede lei (senza chat e notifiche, per non segnarle come lette).
 function AnteprimaCliente({ client }) {
   const [aperta, setAperta] = useState(false);
-  const [inEn, setInEn] = useState(false);
+  const [inEn, setInEn] = useState(true); // come la vede la cliente: se la sua app è in inglese, si apre già in inglese
   return (
     <>
       <button onClick={() => setAperta(true)} className="w-full border border-sky-200 bg-sky-50 text-sky-700 text-sm font-medium rounded-xl py-2.5"><Ic n="eye"/> Vedi l’app come la vede {client.nome}</button>
       {aperta && createPortal(
         <div className="fixed inset-0 z-[90] bg-slate-200 flex flex-col">
           <div className="flex-shrink-0 bg-slate-100 text-slate-900 text-xs px-4 py-2 flex items-center justify-between gap-3">
-            <span><Ic n="eye"/> Anteprima di {client.nome}: guarda soltanto, quello che inserisci qui finisce nei suoi dati.</span>
+            <span><Ic n="eye"/> Anteprima di {client.nome}: solo visione. Quello che apri o inserisci qui non viene salvato e non conta.</span>
             <div className="flex-shrink-0 flex items-center gap-2">
               {client.lingua === "en" && <button onClick={() => setInEn((v) => !v)} className="bg-white border border-slate-300 rounded-lg px-3 py-1 font-medium">{inEn ? "Vedi in italiano" : "Vedi in inglese"}</button>}
               <button onClick={() => setAperta(false)} className="bg-white border border-slate-300 rounded-lg px-3 py-1 font-medium">Esci</button>
@@ -17923,7 +17933,7 @@ function VistaGruppoBulb() {
               ))}
             </div>
           ) : (
-            <div className="flex-1 min-h-0 [&>div]:!h-full"><ClientApp key={scelta.id} session={null} anteprima={scelta} /></div>
+            <div id="anteprima-radice-en" className="flex-1 min-h-0 [&>div]:!h-full"><ClientApp key={scelta.id} session={null} anteprima={scelta} /></div>
           )}
         </div>,
         document.body
