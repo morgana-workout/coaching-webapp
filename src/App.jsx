@@ -6040,7 +6040,7 @@ function ChatBolla({ chiave, conteggio = 0, titolo, onChiudi, children }) {
 // Le traduzioni si salvano una volta sola in una tabella condivisa (traduzioni) e poi si riusano senza costi.
 function TraduttoreEn({ radiceId = null }) {
   useEffect(() => {
-    const radiceEl = () => (radiceId && document.getElementById(radiceId)) || radiceEl();
+    const radiceEl = () => (radiceId && document.getElementById(radiceId)) || document.body;
     document.documentElement.lang = "en";
     const CH = "traduzioni_en_v1";
     let cache = {};
@@ -6937,6 +6937,7 @@ function RegistraPagamento({ client, pagamenti, onRegistrato }) {
         note: inRate ? ["Dilazionato in 2 rate", nota].filter(Boolean).join(" · ") : (nota || null),
         ...(inRate ? { importo_saldato: versato, scadenza_saldo: scadSaldoEff } : {}),
       }).select().single();
+      await supabase.from("clients").update({ in_pausa: false, riprende_il: null }).eq("id", client.id).eq("in_pausa", true);
       if (tipo === "Pacchetto lezioni Bulb" && stato === "saldato" && !inRate) await supabase.from("pacchetti_lezioni").update({ saldato: true }).eq("client_id", client.id).eq("saldato", false);
       if (inRate && pagNuovo) {
         const resta = totale != null ? Math.max(0, totale - versato) : null;
@@ -7911,6 +7912,9 @@ async function collegaLezionePacchetto(clientId, evento) {
   }
   const { data: pacc } = await supabase.from("pacchetti_lezioni").select("id").eq("client_id", clientId).eq("stato", "attivo").order("creato_il", { ascending: false }).limit(1).maybeSingle();
   if (!pacc) return;
+  // evita righe doppie: se questa lezione del calendario è già collegata al pacchetto, non si aggiunge di nuovo
+  const { data: giaCollegata } = await supabase.from("lezioni_svolte").select("id").eq("calendar_event_id", evento.id).limit(1);
+  if (giaCollegata && giaCollegata.length) return;
   const { data: libera } = await supabase.from("lezioni_svolte")
     .select("id").eq("pacchetto_id", pacc.id).eq("fatta", false).is("calendar_event_id", null).order("numero").limit(1).maybeSingle();
   if (libera) {
@@ -11624,6 +11628,89 @@ function StoricoAzioniClienti({ clients }) {
   );
 }
 
+// Clienti con il percorso scaduto e non rinnovato: la coach sceglie se metterle in pausa (con la data in cui riprendono) o disattivarle.
+// In pausa = fuori da liste, rinnovi e promemoria finché non è ora di risentirle.
+function ScadenzeEPause({ clients, onSelect, onChanged }) {
+  const oggiS = formatDataLocale(new Date());
+  const [aperta, setAperta] = useState(null); // id della cliente con il modulo "pausa" aperto
+  const [data, setData] = useState("");
+  const [nota, setNota] = useState("");
+  const [, forza] = useState(0);
+  const rimandata = (id) => { try { return (localStorage.getItem(`scad_rimanda_${id}`) || "") > oggiS; } catch (e) { return false; } };
+  const ONLINE = ["Mensile", "Trimestrale", "Semestrale"];
+  const scadute = clients.filter((c) => !c.archiviato && !c.in_pausa && !eClienteGratuito(c) && !rimandata(c.id)
+    && ((ONLINE.includes(c.piano) && c.data_scadenza && c.data_scadenza <= addGiorni(oggiS, -3)) || c.stato_pacchetto === "scaduto"))
+    .sort((a, b) => (a.data_scadenza || "").localeCompare(b.data_scadenza || ""));
+  const inPausa = clients.filter((c) => !c.archiviato && c.in_pausa).sort((a, b) => (a.riprende_il || "9999").localeCompare(b.riprende_il || "9999"));
+  if (!scadute.length && !inPausa.length) return null;
+  const fmt = (d) => (d ? d.split("-").reverse().join("/") : "");
+  const giorniDa = (d) => Math.round((new Date(`${oggiS}T12:00:00`) - new Date(`${d}T12:00:00`)) / 86400000);
+  const metti = async (c) => {
+    await supabase.from("clients").update({ in_pausa: true, riprende_il: data || null, nota_pausa: nota.trim() || null }).eq("id", c.id);
+    setAperta(null); setData(""); setNota(""); onChanged?.();
+  };
+  const disattiva = async (c) => {
+    if (!await confermaApp(`Disattivare ${c.nome}? Esce da liste, promemoria e rinnovi. Potrai ritrovarla in "Mostra archiviati" e riattivarla quando vuoi.`)) return;
+    await supabase.from("clients").update({ archiviato: true, in_pausa: false }).eq("id", c.id);
+    onChanged?.();
+  };
+  const riattiva = async (c) => { await supabase.from("clients").update({ in_pausa: false, riprende_il: null }).eq("id", c.id); onChanged?.(); };
+  const rimanda = (c) => { try { localStorage.setItem(`scad_rimanda_${c.id}`, addGiorni(oggiS, 7)); } catch (e) { /* ignora */ } forza((n) => n + 1); };
+  const inp = "w-full border border-slate-200 rounded-lg px-2 py-1.5 text-xs";
+  return (
+    <div className="space-y-3">
+      {scadute.length > 0 && (
+        <Card className="p-4 space-y-2">
+          <p className="text-xs uppercase tracking-wide text-slate-500 font-medium">Percorso scaduto: cosa facciamo?</p>
+          {scadute.map((c) => (
+            <div key={c.id} className="rounded-xl p-3 space-y-2" style={{ background: "#F5FAFE", border: "1px solid #C9E0F7" }}>
+              <button onClick={() => onSelect(c.id)} className="w-full text-left">
+                <p className="text-sm font-medium text-slate-700"><NomeCl c={c} /></p>
+                <p className="text-[11px] text-slate-500">{c.data_scadenza ? `Scaduto il ${fmt(c.data_scadenza)} (${giorniDa(c.data_scadenza)} giorni fa) · ` : ""}{c.piano || "pacchetto lezioni"} · non rinnovato</p>
+              </button>
+              {aperta === c.id ? (
+                <div className="space-y-1.5">
+                  <label className="text-[11px] text-slate-500">Quando riprende? (lo vedrai qui quel giorno)</label>
+                  <input type="date" value={data} onChange={(e) => setData(e.target.value)} className={inp} />
+                  <input value={nota} onChange={(e) => setNota(e.target.value)} placeholder="Nota (es. la risento a gennaio per l'online)" className={inp} />
+                  <div className="flex gap-2">
+                    <button onClick={() => metti(c)} className="flex-1 py-2 rounded-lg text-xs font-semibold text-white" style={{ background: "#27466D" }}>Metti in pausa</button>
+                    <button onClick={() => setAperta(null)} className="px-3 py-2 rounded-lg text-xs font-semibold bg-slate-100 text-slate-600">Annulla</button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  <button onClick={() => { setAperta(c.id); setData(""); setNota(""); }} className="px-3 py-1.5 rounded-lg text-xs font-semibold text-white" style={{ background: "#27466D" }}>Metti in pausa</button>
+                  <button onClick={() => disattiva(c)} className="px-3 py-1.5 rounded-lg text-xs font-semibold" style={{ background: "#E1EEFB", color: "#27466D" }}>Disattiva</button>
+                  <button onClick={() => onSelect(c.id)} className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-600">Ha rinnovato</button>
+                  <button onClick={() => rimanda(c)} className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-400">Chiedimelo tra 7 giorni</button>
+                </div>
+              )}
+            </div>
+          ))}
+        </Card>
+      )}
+      {inPausa.length > 0 && (
+        <Card className="p-4 space-y-2">
+          <p className="text-xs uppercase tracking-wide text-slate-500 font-medium">In pausa</p>
+          {inPausa.map((c) => {
+            const ora = c.riprende_il && c.riprende_il <= oggiS;
+            return (
+              <div key={c.id} className="flex items-center gap-2 py-1.5 border-b border-slate-100 last:border-0">
+                <button onClick={() => onSelect(c.id)} className="flex-1 min-w-0 text-left">
+                  <p className="text-sm font-medium text-slate-700 truncate"><NomeCl c={c} /></p>
+                  <p className="text-[11px]" style={{ color: ora ? "#3F78B3" : "#7a8da3", fontWeight: ora ? 600 : 400 }}>{c.riprende_il ? (ora ? `È il momento di risentirla (dal ${fmt(c.riprende_il)})` : `Riprende il ${fmt(c.riprende_il)}`) : "Senza data di ripresa"}{c.nota_pausa ? ` · ${c.nota_pausa}` : ""}</p>
+                </button>
+                <button onClick={() => riattiva(c)} className="flex-shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold" style={{ background: "#E1EEFB", color: "#27466D" }}>Riattiva</button>
+              </div>
+            );
+          })}
+        </Card>
+      )}
+    </div>
+  );
+}
+
 function ClientiDaRiattivare({ clients, onSelect }) {
   const [ult, setUlt] = useState(null);
   const [contatti, setContatti] = useState({});
@@ -11964,7 +12051,7 @@ function TrendClientiCoach({ clients, onSelect }) {
 }
 
 // ---------- Lista d'attesa pubblica (link nelle storie: /?lista=1) ----------
-const PROMO_ATTESA = { fine: "2026-12-31", testo: "Iscriviti entro il 31 dicembre 2026: il posto è riservato, non paghi nulla adesso e hai 1 mese in regalo in qualsiasi pacchetto ✨" };
+const PROMO_ATTESA = { fine: "2026-12-31", testo: "Iscriviti entro il 31 dicembre 2026: il posto è riservato, non paghi nulla adesso e hai 1 mese in regalo in qualsiasi pacchetto online ✨ (non vale per chi si allena in presenza a Palestra Bulb)" };
 
 function ListaAttesaPubblica() {
   const [f, setF] = useState({ nome: "", email: "", whatsapp: "", servizio: "non_so", obiettivo: "", consenso: false, sito: "" });
@@ -11982,7 +12069,7 @@ function ListaAttesaPubblica() {
     setStato("invio");
     const { error } = await supabase.from("lista_attesa").insert({
       nome: f.nome.trim(), email: f.email.trim(), whatsapp: f.whatsapp.trim() || null, servizio: f.servizio,
-      obiettivo: f.obiettivo.trim() || null, consenso: true, promo_mese_gratis: promoAttiva,
+      obiettivo: f.obiettivo.trim() || null, consenso: true, promo_mese_gratis: promoAttiva && f.servizio !== "presenza",
     });
     if (error) {
       if (error.code === "23505") { setStato("doppia"); return; }
@@ -12007,7 +12094,7 @@ function ListaAttesaPubblica() {
         {stato === "fatto" || stato === "doppia" ? (
           <div className="rounded-2xl p-6 text-center space-y-2 bg-white" style={{ border: "1.5px solid #C9E0F7" }}>
             <p className="text-lg font-semibold" style={{ color: "#27466D" }}>{stato === "doppia" ? "Sei già in lista ✨" : "Sei in lista! ✨"}</p>
-            <p className="text-sm" style={{ color: "#7a8da3" }}>{stato === "doppia" ? "Questa email è già iscritta: non devi fare altro, ti scrivo io." : `Grazie ${f.nome.trim().split(" ")[0] || ""}! Ti contatto personalmente appena possibile.${promoAttiva ? " Il tuo mese in regalo è segnato 💪🏻" : ""}`}</p>
+            <p className="text-sm" style={{ color: "#7a8da3" }}>{stato === "doppia" ? "Questa email è già iscritta: non devi fare altro, ti scrivo io." : `Grazie ${f.nome.trim().split(" ")[0] || ""}! Ti contatto personalmente appena possibile.${promoAttiva && f.servizio !== "presenza" ? " Il tuo mese in regalo è segnato 💪🏻" : ""}`}</p>
           </div>
         ) : (
           <form onSubmit={invia} className="rounded-2xl p-5 space-y-3.5 bg-white" style={{ border: "1.5px solid #C9E0F7" }}>
@@ -12128,6 +12215,7 @@ function ListaAttesaCoach({ onChanged, aperta = false }) {
             <div className="flex flex-wrap gap-1.5 items-center">
               <span className="text-[10px] font-semibold rounded-full px-2 py-0.5" style={{ background: "#E1EEFB", color: "#27466D" }}>{r.client_id ? "Avviata" : "Posto riservato"}</span>
               {r.promo_mese_gratis && <span className="text-[10px] font-semibold rounded-full px-2 py-0.5" style={{ background: "#FFFBEF", color: "#7a6a3a", border: "1px solid #F7E9BE" }}><Ic n="gift"/> 1 mese gratuito</span>}
+              {!r.client_id && <button onClick={async () => { await supabase.from("lista_attesa").update({ promo_mese_gratis: !r.promo_mese_gratis }).eq("id", r.id); carica(); }} className="text-[10px] font-semibold rounded-full px-2 py-0.5 bg-slate-100 text-slate-500">{r.promo_mese_gratis ? "È di Bulb: togli il mese gratis" : "Dai il mese gratis"}</button>}
               <span className="text-xs text-slate-500">{[servTxt[r.servizio], r.pacchetto].filter(Boolean).join(" · ")}</span>
             </div>
             <p className="text-xs">{r.email && <a href={`mailto:${r.email}`} className="text-sky-600">{r.email}</a>}{r.whatsapp ? <>{r.email ? " · " : ""}<span className="text-slate-500">{r.whatsapp}</span></> : null}</p>
@@ -14299,6 +14387,7 @@ function GuadagniCoach({ clients, onSelect, onClientiCambiati }) {
     return l.length ? Number(l[0].importo) : null;
   };
   const previsti = [];
+  const previstiGruppo = []; // pacchetti di gruppo Bulb: il rinnovo non è certo, quindi si mostra ma non si somma
   clients.forEach((c) => {
     if (c.archiviato || c.stato_pacchetto === "gratuito") return;
     if (pagMese(c.id, (p) => p.stato === "da_saldare")) return; // già presente tra i da saldare
@@ -14328,7 +14417,8 @@ function GuadagniCoach({ clients, onSelect, onClientiCambiati }) {
       const extraNelMese = righe.some((l) => Number(l.numero) > N && nelMese(l.data));
       if (!(nelMese(dataN) || extraNelMese)) return;
       const re = new RegExp(`(^|\\D)${N}\\s*lezion`, "i");
-      previsti.push({ chiave: `${pk.id}-pk`, cliente: c, titolo: `Nuovo pacchetto ${N} lezioni`, data: dataN, importo: ultimoImporto(c.id, (p) => re.test(p.note || "")) });
+      const voce = { chiave: `${pk.id}-pk`, cliente: c, titolo: `Nuovo pacchetto ${N} lezioni`, data: dataN, importo: ultimoImporto(c.id, (p) => re.test(p.note || "")) };
+      if (c.gruppo_id) previstiGruppo.push(voce); else previsti.push(voce);
     });
   });
   const totalePrevisti = previsti.reduce((s, v) => s + (v.importo || 0), 0);
@@ -14422,6 +14512,20 @@ function GuadagniCoach({ clients, onSelect, onClientiCambiati }) {
             ))}
           </div>
           <p className="text-[11px] text-slate-400 mt-2">Calcolati in automatico da scadenze e pacchetti. Spariscono appena registri il pagamento.</p>
+        </Card>
+      )}
+      {previstiGruppo.length > 0 && (
+        <Card className="p-4">
+          <p className="text-xs uppercase tracking-wide text-slate-500 font-medium mb-1">Gruppo Bulb: rinnovo da confermare</p>
+          <p className="text-[11px] text-slate-400 mb-2">Non è sommato nelle previsioni: finché non sai se il gruppo prosegue, non lo conto. Se una persona rinnova da sola, comparirà tra i rinnovi previsti quando registri il pagamento.</p>
+          <div className="divide-y divide-slate-100">
+            {previstiGruppo.map((v) => (
+              <button key={v.chiave} onClick={() => onSelect(v.cliente.id)} className="w-full flex items-center justify-between py-2 text-left gap-2">
+                <div className="min-w-0"><p className="text-sm text-slate-700 font-medium truncate"><NomeCl c={v.cliente} /></p><p className="text-xs text-slate-400">{v.titolo}{v.data ? ` · ${v.data.split("-").reverse().join("/")}` : ""}</p></div>
+                <span className="text-sm text-slate-400 flex-shrink-0">{v.importo != null ? `${v.importo.toFixed(2)}€` : "—"}</span>
+              </button>
+            ))}
+          </div>
         </Card>
       )}
       <Card className="p-4">
@@ -16916,7 +17020,7 @@ function AdminList({ clients, onSelect, onChanged, vista, setVista, backupInCors
 
   // I clienti archiviati (percorso non attivo) restano fuori da liste, calendario, promemoria e
   // rinnovi finché non vengono riattivati — ma restano recuperabili con "Mostra archiviati".
-  const clientiAttivi = clients.filter((c) => !c.archiviato);
+  const clientiAttivi = clients.filter((c) => !c.archiviato && !c.in_pausa);
   // i clienti gratuiti non portano guadagno: sezione a parte, fuori dai totali e dalle statistiche
   const clientiGratuiti = clientiAttivi.filter(eClienteGratuito);
   const clientiPaganti = clientiAttivi.filter((c) => !eClienteGratuito(c));
@@ -17030,6 +17134,7 @@ function AdminList({ clients, onSelect, onChanged, vista, setVista, backupInCors
       {vista === "gruppi" && <GruppiBulb onSelect={onSelect} />}
       {vista === "esercizi" && <LibreriaEserciziCoach />}
       {vista === "sfide" && <SfideCoach clients={clientiAttivi} onCambiato={caricaNonLetteCoach} />}
+      {vista === "oggi" && <ScadenzeEPause clients={clients} onSelect={onSelect} onChanged={onChanged} />}
       {vista === "oggi" && <OggiCoach clients={clientiAttivi} onSelect={onSelect} vai={setVista} />}
       {vista === "lezioni" && <LezioniProgrammate clients={clientiAttivi} onSelect={onSelect} />}
       {vista === "calendario" && <CalendarioAgenda clients={clientiAttivi} onSelect={onSelect} />}
@@ -17945,6 +18050,8 @@ function VistaGruppoBulb() {
 function AdminApp({ onVistaCliente }) {
   const [clients, setClients] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
+  // aprendo una cliente (es. da "Prossimi rinnovi") la pagina riparte dall'alto, non dalla posizione della lista
+  useEffect(() => { if (selectedId) { try { window.scrollTo({ top: 0 }); } catch (e) { /* ignora */ } } }, [selectedId]);
   const [caricando, setCaricando] = useState(true);
   const [backupInCorso, setBackupInCorso] = useState(false);
   const [vista, setVista] = useState("calendario"); // sollevato qui per non perdere la scheda aperta tornando da un cliente
