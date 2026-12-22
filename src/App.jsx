@@ -1058,14 +1058,17 @@ function ClientHome({ client, onAggiornato, menu = [], onApri, lezioneProssima =
         .then(({ data }) => setProssimaLezione(data || null));
     } else {
       (async () => {
-        const { data: pk } = await supabase.from("pacchetti_lezioni").select("id, numero_lezioni").eq("client_id", client.id).eq("stato", "attivo").order("creato_il", { ascending: false }).limit(1).maybeSingle();
+        let completato = false;
+        let { data: pk } = await supabase.from("pacchetti_lezioni").select("id, numero_lezioni").eq("client_id", client.id).eq("stato", "attivo").order("creato_il", { ascending: false }).limit(1).maybeSingle();
+        // pacchetto già completato e non ancora rinnovato: si mostrano le lezioni di quell'ultimo pacchetto, non lo storico di tutti i pacchetti
+        if (!pk) { const { data: ultimo } = await supabase.from("pacchetti_lezioni").select("id, numero_lezioni").eq("client_id", client.id).order("creato_il", { ascending: false }).limit(1).maybeSingle(); pk = ultimo; completato = !!ultimo; }
         let q = supabase.from("lezioni_svolte").select("data, ora, fatta").eq("client_id", client.id).order("data");
         if (pk?.id) q = q.eq("pacchetto_id", pk.id);
         const { data: ls } = await q;
         const righe = ls || [];
         const oggiS = formatDataLocale(new Date());
         setLezioniSvolte(righe.filter((r) => r.fatta).length);
-        setInfoPacchetto({ totale: pk?.numero_lezioni ?? null, prossima: righe.find((r) => !r.fatta && r.data >= oggiS) || null });
+        setInfoPacchetto({ completato, totale: pk?.numero_lezioni ?? null, prossima: righe.find((r) => !r.fatta && r.data >= oggiS) || null });
       })();
     }
   }, [client.id, isBulb, pacchettoSingolo]);
@@ -1193,9 +1196,16 @@ function ClientHome({ client, onAggiornato, menu = [], onApri, lezioneProssima =
             const prossima = infoPacchetto?.prossima;
             return (
               <>
-                <p className="text-3xl font-semibold text-slate-800 mt-2">
-                  {fatte}{totale ? ` / ${totale}` : ""} <span className="text-lg font-normal text-slate-400">lezioni</span>
-                </p>
+                {infoPacchetto?.completato && totale > 0 ? (
+                  <>
+                    <p className="text-2xl font-semibold text-slate-800 mt-2">Pacchetto completato</p>
+                    <p className="text-slate-400 text-sm mt-0.5">Lezioni svolte: {fatte} / {totale}</p>
+                  </>
+                ) : (
+                  <p className="text-3xl font-semibold text-slate-800 mt-2">
+                    {fatte}{totale ? ` / ${totale}` : ""} <span className="text-lg font-normal text-slate-400">lezioni</span>
+                  </p>
+                )}
                 {!(totale > 0) && <p className="text-slate-500 text-sm mt-1">Non hai ancora un pacchetto attivo: puoi richiederlo qui sotto 🫶🏻</p>}
                 {totale > 0 && rimaste > 1
                   ? <p className="text-slate-400 text-[11px] mt-2">Potrai richiedere il prossimo pacchetto quando ti resta 1 sola lezione 🫶🏻</p>
@@ -1206,7 +1216,7 @@ function ClientHome({ client, onAggiornato, menu = [], onApri, lezioneProssima =
                       <div className="h-full bg-sky-500 rounded-full" style={{ width: `${Math.min(100, Math.round((fatte / totale) * 100))}%` }} />
                     </div>
                     <p className="text-slate-500 text-sm mt-2">
-                      {rimaste > 0 ? `${rimaste} ${rimaste === 1 ? "lezione rimasta" : "lezioni rimaste"}` : "Pacchetto completato"}
+                      {rimaste > 0 ? `${rimaste} ${rimaste === 1 ? "lezione rimasta" : "lezioni rimaste"}` : (infoPacchetto?.completato ? "" : "Pacchetto completato")}
                       {prossima ? ` · prossima il ${prossima.data.split("-").reverse().slice(0, 2).join("/")}${prossima.ora ? ` alle ${prossima.ora.slice(0, 5)}` : ""}` : ""}
                     </p>
                     {prossimoEv && (

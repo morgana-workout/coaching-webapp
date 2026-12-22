@@ -77,7 +77,8 @@ function PassiRapidi({ clientId, soloLettura }) {
 function AcquaRapida({ clientId, soloLettura }) {
   const [righe, setRighe] = useState(null);
   const [errore, setErrore] = useState("");
-  const oggi = giorniFa(0);
+  const [giorno, setGiorno] = useState(0); // 0 = oggi, 1 = ieri
+  const oggi = giorniFa(giorno);
   const carica = async () => {
     const { data } = await supabase.from("acqua_giorni").select("*").eq("client_id", clientId).gte("data", giorniFa(13)).order("data", { ascending: false });
     setRighe(data || []);
@@ -99,7 +100,10 @@ function AcquaRapida({ clientId, soloLettura }) {
   const pieni = Math.floor(ml / BICCHIERE);
   return (
     <div className="rounded-2xl p-3 h-full flex flex-col justify-between gap-2" style={{ background: "#fff", border: `1.5px solid ${BORDO}` }}>
-      <p className="text-[13px] font-bold flex items-center gap-1" style={{ color: NAVY }}><Droplets size={15} strokeWidth={1.8} style={{ color: "#3F78B3" }} /> Acqua</p>
+      <div className="flex items-center justify-between gap-1">
+        <p className="text-[13px] font-bold flex items-center gap-1" style={{ color: NAVY }}><Droplets size={15} strokeWidth={1.8} style={{ color: "#3F78B3" }} /> Acqua</p>
+        <button onClick={() => setGiorno(giorno === 0 ? 1 : 0)} className="text-[10px] font-semibold rounded-full px-2 py-0.5" style={{ background: CHIARO, color: "#3F78B3" }}>{giorno === 0 ? "oggi" : "ieri"} ⇄</button>
+      </div>
       <p className="text-2xl font-bold leading-none" style={{ color: NAVY }}>{litri(ml)} <span className="text-[11px] font-medium" style={{ color: "#7a8da3" }}>/ {litri(ob)} L</span></p>
       <div className="h-2 rounded-full overflow-hidden" style={{ background: CHIARO }}><div className="h-full rounded-full" style={{ width: `${Math.min(100, (ml / ob) * 100)}%`, background: "linear-gradient(90deg,#4F8FD0,#7DB4E8)", transition: "width .3s" }} /></div>
       <div className="flex gap-0.5">{Array.from({ length: nBicchieri }, (_, i) => <span key={i} className="flex-1 h-3 rounded-sm" style={{ background: i < pieni ? AZZ : CHIARO }} />)}</div>
