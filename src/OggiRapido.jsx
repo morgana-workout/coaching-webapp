@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { supabase } from "./supabaseClient";
-import { Droplets, Footprints, Dumbbell, Apple, Minus, Check } from "lucide-react";
+import { createPortal } from "react-dom";
+import { Droplets, Footprints, Dumbbell, Apple, Minus, Check, X } from "lucide-react";
 
 const pad = (n) => (n < 10 ? "0" + n : "" + n);
 const dataLocale = (d) => d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
@@ -15,12 +16,96 @@ const AZZ = "#4F8FD0";
 const CHIARO = "#E1EEFB";
 const BORDO = "#C9E0F7";
 
+const etichettaGiorno = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d).toLocaleDateString("it-IT", { weekday: "short", day: "numeric", month: "short" }); };
+
+// Storico degli ultimi 30 giorni di passi o acqua: si toccano le righe per inserire o correggere i giorni mancanti
+function StoricoSheet({ tipo, clientId, soloLettura, onChiudi }) {
+  const passi = tipo === "passi";
+  const tab = passi ? "passi_giorni" : "acqua_giorni";
+  const campo = passi ? "passi" : "ml";
+  const campoOb = passi ? "obiettivo" : "obiettivo_ml";
+  const obDefault = passi ? OB_PASSI_DEFAULT : 2000;
+  const [righe, setRighe] = useState(null);
+  const [bozza, setBozza] = useState({});
+  const [fatto, setFatto] = useState({});
+  const [errore, setErrore] = useState("");
+  const giorni = Array.from({ length: 30 }, (_, i) => giorniFa(i));
+  useEffect(() => {
+    (async () => {
+      const { data } = await supabase.from(tab).select("*").eq("client_id", clientId).gte("data", giorniFa(29)).order("data", { ascending: false });
+      setRighe(data || []);
+    })();
+  }, [clientId, tab]);
+  const salva = async (data, valore) => {
+    if (soloLettura) return;
+    setErrore("");
+    const max = passi ? 100000 : 10000;
+    const v = Math.max(0, Math.min(max, Math.round(Number(valore) || 0)));
+    const esistente = (righe || []).find((r) => r.data === data);
+    const ob = esistente?.[campoOb] || (righe || []).find((r) => r[campoOb])?.[campoOb] || obDefault;
+    const nuova = { client_id: clientId, data, [campo]: v, [campoOb]: ob, updated_at: new Date().toISOString() };
+    setRighe((rr) => [nuova, ...(rr || []).filter((r) => r.data !== data)].sort((a, b) => b.data.localeCompare(a.data)));
+    const { error } = await supabase.from(tab).upsert(nuova, { onConflict: "client_id,data" });
+    if (error) { setErrore("Non siamo riusciti a salvare, riprova 🫶🏻"); return; }
+    setFatto((f) => ({ ...f, [data]: true }));
+    setTimeout(() => setFatto((f) => ({ ...f, [data]: false })), 1500);
+  };
+  const Icona = passi ? Footprints : Droplets;
+  return createPortal(
+    <div className="fixed inset-0 z-[80] flex items-end justify-center" style={{ background: "rgba(39,70,109,.45)" }} onClick={onChiudi}>
+      <div className="w-full max-w-md rounded-t-3xl bg-white flex flex-col" style={{ maxHeight: "85vh", paddingBottom: "env(safe-area-inset-bottom, 0px)" }} onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between px-4 pt-4 pb-2">
+          <p className="text-base font-bold flex items-center gap-1.5" style={{ color: NAVY }}><Icona size={17} strokeWidth={1.8} style={{ color: "#3F78B3" }} /> {passi ? "Storico passi" : "Storico acqua"}</p>
+          <button onClick={onChiudi} aria-label="Chiudi" className="w-8 h-8 rounded-full flex items-center justify-center" style={{ background: CHIARO, color: NAVY }}><X size={16} /></button>
+        </div>
+        <p className="px-4 pb-2 text-[11px]" style={{ color: "#7a8da3" }}>Ultimi 30 giorni. {passi ? "Tocca un giorno e scrivi i passi: si salva da solo." : "Con + e − aggiungi o togli un bicchiere (250 ml) a quel giorno."}</p>
+        <div className="overflow-y-auto px-4 pb-4 space-y-1.5">
+          {!righe && <p className="text-sm text-center py-6" style={{ color: "#7a8da3" }}>Un attimo…</p>}
+          {righe && giorni.map((g) => {
+            const r = righe.find((x) => x.data === g);
+            const val = r ? Number(r[campo]) || 0 : null;
+            const ob = r?.[campoOb] || righe.find((x) => x[campoOb])?.[campoOb] || obDefault;
+            const mancante = val === null;
+            return (
+              <div key={g} className="flex items-center gap-2 rounded-xl px-3 py-2" style={{ background: mancante ? "#F5FAFE" : "#fff", border: `1px solid ${BORDO}` }}>
+                <div className="flex-1 min-w-0">
+                  <p className="text-[13px] font-semibold capitalize" style={{ color: NAVY }}>{etichettaGiorno(g)}{g === giorniFa(0) ? " · oggi" : ""}</p>
+                  <div className="h-1.5 rounded-full overflow-hidden mt-1" style={{ background: CHIARO }}><div className="h-full rounded-full" style={{ width: `${Math.min(100, ((val || 0) / ob) * 100)}%`, background: AZZ }} /></div>
+                </div>
+                {passi ? (
+                  <input type="number" inputMode="numeric" min="0" max="100000" disabled={soloLettura}
+                    value={bozza[g] !== undefined ? bozza[g] : (val ? String(val) : "")}
+                    placeholder="—" aria-label={`Passi ${etichettaGiorno(g)}`}
+                    onChange={(e) => setBozza((b) => ({ ...b, [g]: e.target.value }))}
+                    onBlur={() => { if (bozza[g] !== undefined) { if (bozza[g] !== "" || val !== null) salva(g, bozza[g]); setBozza((b) => { const n = { ...b }; delete n[g]; return n; }); } }}
+                    onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+                    className="w-24 rounded-lg px-2 py-1.5 text-base font-bold text-right" style={{ background: CHIARO, color: NAVY, border: "none", outline: "none" }} />
+                ) : (
+                  <div className="flex items-center gap-1.5">
+                    <button onClick={() => salva(g, (val || 0) - BICCHIERE)} disabled={soloLettura || !val} aria-label="Togli un bicchiere" className="w-8 h-8 rounded-full flex items-center justify-center disabled:opacity-30" style={{ background: CHIARO, color: NAVY }}><Minus size={14} /></button>
+                    <span className="w-14 text-center text-sm font-bold" style={{ color: mancante ? "#A9B8C9" : NAVY }}>{mancante ? "—" : `${litri(val)} L`}</span>
+                    <button onClick={() => salva(g, (val || 0) + BICCHIERE)} disabled={soloLettura} aria-label="Aggiungi un bicchiere" className="w-8 h-8 rounded-full flex items-center justify-center text-white font-bold" style={{ background: NAVY }}>+</button>
+                  </div>
+                )}
+                <span className="w-4 flex-shrink-0">{fatto[g] && <Check size={14} style={{ color: AZZ }} />}</span>
+              </div>
+            );
+          })}
+          {errore && <p className="text-[11px]" style={{ color: "#7a6a3a" }}>{errore}</p>}
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+}
+
 // Passi del giorno: la cliente li scrive guardando Salute (Apple) o Google Fit / Salute Samsung
 function PassiRapidi({ clientId, soloLettura }) {
   const [righe, setRighe] = useState(null);
   const [giorno, setGiorno] = useState(0); // 0 = oggi, 1 = ieri
   const [testo, setTesto] = useState("");
   const [modOb, setModOb] = useState(false);
+  const [storico, setStorico] = useState(false);
   const [ok, setOk] = useState(false);
   const [errore, setErrore] = useState("");
   const data = giorniFa(giorno);
@@ -50,7 +135,7 @@ function PassiRapidi({ clientId, soloLettura }) {
   return (
     <div className="rounded-2xl p-3 h-full flex flex-col justify-between gap-2" style={{ background: "#fff", border: `1.5px solid ${BORDO}` }}>
       <div className="flex items-center justify-between gap-1">
-        <p className="text-[13px] font-bold flex items-center gap-1" style={{ color: NAVY }}><Footprints size={15} strokeWidth={1.8} style={{ color: "#3F78B3" }} /> Passi</p>
+        <button onClick={() => setStorico(true)} aria-label="Apri lo storico dei passi" className="text-[13px] font-bold flex items-center gap-1" style={{ color: NAVY }}><Footprints size={15} strokeWidth={1.8} style={{ color: "#3F78B3" }} /> Passi <span style={{ color: "#7a8da3", fontWeight: 500 }}>›</span></button>
         <button onClick={() => setGiorno(giorno === 0 ? 1 : 0)} className="text-[10px] font-semibold rounded-full px-2 py-0.5" style={{ background: CHIARO, color: "#3F78B3" }}>{giorno === 0 ? "oggi" : "ieri"} ⇄</button>
       </div>
       <div className="flex items-center gap-1.5">
@@ -69,6 +154,7 @@ function PassiRapidi({ clientId, soloLettura }) {
         <button onClick={() => setModOb(true)} className="text-[10px]" style={{ color: "#7a8da3" }}>obiettivo {num(ob)} ✎</button>
       )}
       {errore && <p className="text-[11px]" style={{ color: "#7a6a3a" }}>{errore}</p>}
+      {storico && <StoricoSheet tipo="passi" clientId={clientId} soloLettura={soloLettura} onChiudi={() => { setStorico(false); carica(); }} />}
     </div>
   );
 }
@@ -78,6 +164,7 @@ function AcquaRapida({ clientId, soloLettura }) {
   const [righe, setRighe] = useState(null);
   const [errore, setErrore] = useState("");
   const [giorno, setGiorno] = useState(0); // 0 = oggi, 1 = ieri
+  const [storico, setStorico] = useState(false);
   const oggi = giorniFa(giorno);
   const carica = async () => {
     const { data } = await supabase.from("acqua_giorni").select("*").eq("client_id", clientId).gte("data", giorniFa(13)).order("data", { ascending: false });
@@ -101,7 +188,7 @@ function AcquaRapida({ clientId, soloLettura }) {
   return (
     <div className="rounded-2xl p-3 h-full flex flex-col justify-between gap-2" style={{ background: "#fff", border: `1.5px solid ${BORDO}` }}>
       <div className="flex items-center justify-between gap-1">
-        <p className="text-[13px] font-bold flex items-center gap-1" style={{ color: NAVY }}><Droplets size={15} strokeWidth={1.8} style={{ color: "#3F78B3" }} /> Acqua</p>
+        <button onClick={() => setStorico(true)} aria-label="Apri lo storico dell'acqua" className="text-[13px] font-bold flex items-center gap-1" style={{ color: NAVY }}><Droplets size={15} strokeWidth={1.8} style={{ color: "#3F78B3" }} /> Acqua <span style={{ color: "#7a8da3", fontWeight: 500 }}>›</span></button>
         <button onClick={() => setGiorno(giorno === 0 ? 1 : 0)} className="text-[10px] font-semibold rounded-full px-2 py-0.5" style={{ background: CHIARO, color: "#3F78B3" }}>{giorno === 0 ? "oggi" : "ieri"} ⇄</button>
       </div>
       <p className="text-2xl font-bold leading-none" style={{ color: NAVY }}>{litri(ml)} <span className="text-[11px] font-medium" style={{ color: "#7a8da3" }}>/ {litri(ob)} L</span></p>
@@ -113,6 +200,7 @@ function AcquaRapida({ clientId, soloLettura }) {
       </div>
       <button onClick={() => salva(ml - BICCHIERE)} disabled={soloLettura || ml <= 0} className="w-full py-1.5 rounded-lg text-[11px] flex items-center justify-center gap-1 disabled:opacity-40" style={{ background: CHIARO, color: NAVY }}><Minus size={12} /> Togli un bicchiere</button>
       {errore && <p className="text-[11px]" style={{ color: "#7a6a3a" }}>{errore}</p>}
+      {storico && <StoricoSheet tipo="acqua" clientId={clientId} soloLettura={soloLettura} onChiudi={() => { setStorico(false); carica(); }} />}
     </div>
   );
 }
