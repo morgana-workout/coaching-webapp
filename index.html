@@ -40,14 +40,22 @@ input:focus, textarea:focus, select:focus { outline: none; box-shadow: 0 0 0 3px
           partito = true;
           setTimeout(esci, Math.max(0, 1500 - (Date.now() - inizio)));
         }
-        try { // a dicembre la schermata di apertura mostra il logo natalizio
-          var dt = new Date(), oggiS = dt.getFullYear() + "-" + ("0" + (dt.getMonth() + 1)).slice(-2) + "-" + ("0" + dt.getDate()).slice(-2);
-          if (oggiS >= "2026-11-30" && oggiS <= "2026-12-31") {
+        try { // la schermata di apertura mostra il logo della stagione o della festa (stessa logica di tema.js)
+          var dt = new Date(), md = (dt.getMonth() + 1) * 100 + dt.getDate(), gg = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate());
+          var pasq = function (y) { var a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451); return new Date(y, Math.floor((h + l - 7 * m + 114) / 31) - 1, ((h + l - 7 * m + 114) % 31) + 1); };
+          var nome = null, p = pasq(dt.getFullYear()), dal = new Date(p.getFullYear(), p.getMonth(), p.getDate() - 14), al = new Date(p.getFullYear(), p.getMonth(), p.getDate() + 1);
+          if (md >= 1231 || md <= 106) nome = "capodanno";
+          else if (md >= 1130 && md <= 1230) nome = "natale";
+          else if (md >= 1018 && md <= 1102) nome = "halloween";
+          else if (gg >= dal && gg <= al) nome = "pasqua";
+          else if (md >= 615 && md <= 915) nome = "estate";
+          else if (md >= 107 && md <= 320) nome = "inverno";
+          if (nome) {
             var im = document.querySelector("#splash img");
             if (im) {
               logoPronto = false; im.style.width = "280px"; im.style.opacity = "0";
               var pronto = function () { im.style.opacity = "1"; inizio = Date.now(); logoPronto = true; tenta(); };
-              im.onload = pronto; im.onerror = pronto; im.src = "/logo-natale.png";
+              im.onload = pronto; im.onerror = pronto; im.src = "/logo-" + nome + ".png";
             }
           }
         } catch (e) { logoPronto = true; }
