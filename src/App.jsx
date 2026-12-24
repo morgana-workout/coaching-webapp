@@ -16,7 +16,7 @@ import AndamentoCliente from "./AndamentoCliente";
 import { ConsigliProgramma, ValutazioneEstetica, MOTIVI_CALO, MOTIVI_SOLO_COACH, etichettaMotivo, gruppoCarico } from "./ConsigliEstetica";
 import { QuadroGenerale, NoteRapide, TraguardiENotifiche, ElencoLaterale, PrimoEUltimoCheck } from "./QuadroCliente";
 import { SfideCliente, CodiceAmicaCliente, SfideCoach, contaSfideCoach } from "./Sfide";
-import { ePeriodoNatale, logoApp } from "./tema";
+import { ePeriodoNatale, logoApp, logoSpeciale } from "./tema";
 import {
   Home, ClipboardList, TrendingUp, Dumbbell, Phone, BookOpen,
   LogOut, ChevronRight, CheckCircle2, Clock, ArrowLeft, Camera,
@@ -1101,7 +1101,7 @@ function ClientHome({ client, onAggiornato, menu = [], onApri, lezioneProssima =
 
       <ConsensiCliente client={client} posizione="alto" />
 
-      <OggiRapido client={client} onApri={onApri} menu={menu} soloLettura={soloLettura} />
+      {!client.gruppo_id && <OggiRapido client={client} onApri={onApri} menu={menu} soloLettura={soloLettura} />}
 
       {!isBulb && lezioneProssima && (
         <button onClick={() => (lezioneProssima.stato === "confermato" ? setSheetLezione(lezioneProssima) : onApri?.("lezioni"))} className="w-full text-left">
@@ -1245,7 +1245,7 @@ function ClientHome({ client, onAggiornato, menu = [], onApri, lezioneProssima =
 
       {menu.length > 0 && (
         <div className="grid grid-cols-2 gap-3">
-          {menu.filter((m) => !["log", "kcal", "nutrizione"].includes(m.key)).filter((m) => !client.gruppo_id || ["progressi", "extra"].includes(m.key)).map((m) => (
+          {menu.filter((m) => !["log", "kcal", "nutrizione"].includes(m.key)).filter((m) => !client.gruppo_id || ["checkin", "extra"].includes(m.key)).map((m) => (
             <button key={m.key} onClick={() => onApri(m.key)}
               className="relative bg-white border border-slate-200 shadow-sm rounded-xl px-3 py-3 flex items-center gap-2.5 text-left active:bg-slate-50">
               <span className="relative text-sky-500">
@@ -6228,7 +6228,7 @@ function ClientApp({ session, anteprima = null, onTornaCoach = null, forzaEn = t
     { key: "notifiche", label: "Notifiche", icon: Bell, badge: nonLette },
     ...(client.nutrizione_attiva !== false || client.kcal_attivo !== false || client.seguita_da_nutrizionista ? [{ key: "kcal", label: client.seguita_da_nutrizionista ? "Nutrizione" : "Macros", icon: Apple }] : []),
     ...(client.tipo_servizio !== "presenza" || client.log_visibile_cliente || client.gruppo_id ? [{ key: "log", label: "Log allenamento", icon: Dumbbell }] : []),
-    ...(isOnlineNav ? [{ key: "checkin", label: "Check", icon: ClipboardList }] : []),
+    ...(isOnlineNav || client.gruppo_id ? [{ key: "checkin", label: "Check", icon: ClipboardList }] : []),
     ...(cicloAttivoPer(client, cicloImp) ? [{ key: "ciclo", label: "Il mio ciclo", icon: Droplets }] : []),
     { key: "progressi", label: "Progressi", icon: TrendingUp },
     ...((isBulbNav && client.pacchetto_lezioni !== "1") || lezioneProssima ? [{ key: "lezioni", label: isBulbNav ? "Lezioni" : "Appuntamenti", icon: Phone }] : []),
@@ -6249,7 +6249,7 @@ function ClientApp({ session, anteprima = null, onTornaCoach = null, forzaEn = t
             <ArrowLeft size={18} /> Home
           </button>
         ) : (
-          <img src={logoApp()} alt="MorGainz" className={ePeriodoNatale() ? "h-12 w-auto" : "h-8 w-auto"} />
+          <img src={logoApp()} alt="MorGainz" className={logoSpeciale() ? "h-12 w-auto" : "h-8 w-auto"} />
         )}
         {!anteprima && (
           <div className="flex items-center gap-4">
@@ -6396,6 +6396,56 @@ function NuovoCheckForm({ clientId, sesso, checkin, onSalvato, onAnnulla }) {
         <button onClick={salva} disabled={salvando} className="flex-1 bg-slate-800 text-white rounded-xl py-2 text-sm font-medium">{salvando ? "Salvo..." : checkin ? "Salva modifiche" : "Salva check"}</button>
         <button onClick={onAnnulla} className="px-4 rounded-xl border border-slate-200 text-sm text-slate-500">Annulla</button>
       </div>
+    </Card>
+  );
+}
+
+function NoteSempreVisibili({ clientId, notes, onCambiato }) {
+  const [testo, setTesto] = useState("");
+  const [salvando, setSalvando] = useState(false);
+  const [daEliminare, setDaEliminare] = useState(null);
+  const aggiungi = async () => {
+    const t = testo.trim();
+    if (!t || salvando) return;
+    setSalvando(true);
+    await supabase.from("notes").insert({ client_id: clientId, data: new Date().toISOString().slice(0, 10), tipo: "coach", testo: t });
+    setSalvando(false);
+    setTesto("");
+    onCambiato();
+  };
+  const elimina = async (id) => {
+    await supabase.from("notes").delete().eq("id", id);
+    setDaEliminare(null);
+    onCambiato();
+  };
+  const fd = (d) => (d ? d.split("-").reverse().slice(0, 2).join("/") : "");
+  return (
+    <Card className="p-4 space-y-3 border-sky-200">
+      <div className="flex items-center justify-between">
+        <p className="text-xs uppercase tracking-wide text-slate-500 font-medium">Note da ricordare ed extra</p>
+        <span className="text-[11px] text-slate-400">{notes.length} {notes.length === 1 ? "nota" : "note"}</span>
+      </div>
+      <div className="flex gap-2 items-end">
+        <textarea value={testo} onChange={(e) => setTesto(e.target.value)} rows={2} placeholder="Scrivi qui: cose da ricordare, extra…" className="flex-1 min-w-0 border border-slate-200 rounded-lg px-3 py-2 text-sm" />
+        <button onClick={aggiungi} disabled={salvando || !testo.trim()} className="bg-sky-700 text-white text-sm font-medium rounded-xl px-4 py-2 disabled:opacity-40">{salvando ? "…" : "Aggiungi"}</button>
+      </div>
+      {notes.length === 0 ? <p className="text-slate-400 text-sm">Nessuna nota ancora.</p> : (
+        <div className="space-y-2 max-h-96 overflow-y-auto">
+          {notes.map((n) => (
+            <div key={n.id} className="bg-sky-50 rounded-lg px-3 py-2 flex gap-2 items-start">
+              <div className="min-w-0 flex-1">
+                <p className="text-slate-700 text-sm whitespace-pre-wrap break-words">{n.testo}</p>
+                <p className="text-[11px] text-slate-400 mt-0.5">{fd(n.data)}{n.tipo === "cliente" ? " · visibile alla cliente" : ""}</p>
+              </div>
+              {daEliminare === n.id ? (
+                <span className="flex gap-2 text-xs flex-shrink-0"><button onClick={() => elimina(n.id)} className="text-red-600 font-medium">Elimina</button><button onClick={() => setDaEliminare(null)} className="text-slate-500">No</button></span>
+              ) : (
+                <button onClick={() => setDaEliminare(n.id)} className="text-slate-300 text-xs flex-shrink-0" aria-label="Elimina nota">✕</button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
     </Card>
   );
 }
@@ -9400,7 +9450,7 @@ function AdminClientDetail({ clientId, onBack, onChanged }) {
     ...(client.kcal_attivo !== false || client.nutrizione_attiva !== false || client.seguita_da_nutrizionista ? [{ key: "analisi", label: "Analisi alimentazione" }] : []),
     ...(client.sesso !== "M" ? [{ key: "ciclo", label: "Ciclo" }] : []),
     { key: "notifiche", label: "Notifiche" },
-    { key: "note", label: "Note" },
+    ...(isBulb ? [] : [{ key: "note", label: "Note" }]), // per chi è in presenza le note sono sempre visibili sopra le schede
   ];
 
   return (
@@ -9444,6 +9494,7 @@ function AdminClientDetail({ clientId, onBack, onChanged }) {
           </div>
         );
       })()}
+      {isBulb && <NoteSempreVisibili clientId={clientId} notes={notes} onCambiato={carica} />}
       <div className="flex gap-2 overflow-x-auto pb-1 -mx-6 px-6">
         {tabs.map((t) => (
           <button key={t.key} onClick={() => setTab(t.key)} className={`px-3 py-1.5 rounded-full text-sm whitespace-nowrap flex-shrink-0 ${tab === t.key ? "bg-slate-800 text-white" : "bg-slate-100 text-slate-600"}`}>{t.label}</button>
@@ -13356,10 +13407,10 @@ async function esportaCarichiCsv() {
   scaricaCsv(`carichi_allenamento_${new Date().toISOString().slice(0, 10)}.csv`, [intestazione, ...righe]);
 }
 
-function esportaProspettoGuadagniCsv({ oggi, guadagnoMese, totaleNetto, totaleIncassato, totaleSpese, totaleDaSaldare, mesi, metodiOrdinati }) {
+function esportaProspettoGuadagniCsv({ oggi, guadagnoMese, totaleNetto, totaleIncassato, totaleSpese, totaleDaSaldare, mesi, metodiOrdinati, conContanti = false }) {
   const righe = [
     ["Prospetto guadagni", `Esportato il ${formatDataLocale(new Date())}`],
-    ["Nota", "Esclusi i pagamenti in contanti"],
+    ["Nota", conContanti ? "Compresi i pagamenti in contanti" : "Esclusi i pagamenti in contanti"],
     [],
     ["Riepilogo", ""],
     ["Guadagno del mese (netto)", guadagnoMese.toFixed(2)],
@@ -14275,7 +14326,7 @@ function CostoSalaBulb({ pagamenti }) {
   );
 }
 
-function GuadagniCoach({ clients, onSelect, onClientiCambiati }) {
+function GuadagniCoach({ clients, onSelect, onClientiCambiati, inPausa = [] }) {
   const [pagamenti, setPagamenti] = useState([]);
   const [billing, setBilling] = useState([]);
   const [caricando, setCaricando] = useState(true);
@@ -14283,8 +14334,18 @@ function GuadagniCoach({ clients, onSelect, onClientiCambiati }) {
   const [pagamentoAperto, setPagamentoAperto] = useState(null);
   const [pacchettiAttivi, setPacchettiAttivi] = useState([]);
   const [lezioniPacchetti, setLezioniPacchetti] = useState([]);
+  const [conContanti, setConContanti] = useState(false);
+  const [decisioni, setDecisioni] = useState({});
+  const [gruppiRinnovo, setGruppiRinnovo] = useState([]);
+  const [meseRinnovi, setMeseRinnovi] = useState(null);
 
   const carica = async () => {
+    try {
+      const { data: dr } = await supabase.from("rinnovi_previsti").select("*");
+      setDecisioni(Object.fromEntries((dr || []).map((r) => [`${r.chiave}|${r.mese}`, r])));
+      const { data: gg } = await supabase.from("gruppi_bulb").select("id, nome");
+      setGruppiRinnovo(gg || []);
+    } catch (e) { /* senza queste tabelle il prospetto resta vuoto */ }
     const { data: pg } = await supabase.from("payments").select("*, clients(nome, cognome)").order("data_pagamento", { ascending: false });
     setPagamenti(pg || []);
     const { data: bl } = await supabase.from("client_billing").select("*");
@@ -14431,7 +14492,47 @@ function GuadagniCoach({ clients, onSelect, onClientiCambiati }) {
       if (c.gruppo_id) previstiGruppo.push(voce); else previsti.push(voce);
     });
   });
-  const totalePrevisti = previsti.reduce((s, v) => s + (v.importo || 0), 0);
+  // Prospetto rinnovi: scegli tu chi rinnova. Si sommano nelle previsioni solo i "Sì".
+  const mesiRinnovi = [0, 1, 2, 3].map((k) => { const d = new Date(oggi.getFullYear(), oggi.getMonth() + k, 1); return { chiave: meseChiave(d), label: d.toLocaleDateString("it-IT", { month: "long" }) }; });
+  const meseSel = meseRinnovi || meseCorrente;
+  const righeRinnovo = (M) => {
+    const out = [];
+    const visti = new Set();
+    const metti = (v) => { if (!visti.has(v.chiave)) { visti.add(v.chiave); out.push(v); } };
+    if (M === meseCorrente) previsti.forEach((v) => metti(v));
+    else clients.forEach((c) => {
+      if (c.archiviato || c.in_pausa || c.stato_pacchetto === "gratuito" || !TIPI_ONLINE.includes(c.piano) || (c.data_scadenza || "").slice(0, 7) !== M) return;
+      const b = billingByClient[c.id];
+      const imp = b?.importo_ricorrente != null && Number(b.importo_ricorrente) > 0 ? Number(b.importo_ricorrente) : ultimoImporto(c.id, (p) => p.tipo_piano === c.piano);
+      metti({ chiave: `${c.id}-online`, cliente: c, titolo: `Rinnovo ${c.piano.toLowerCase()}`, data: c.data_scadenza, importo: imp });
+    });
+    inPausa.forEach((c) => {
+      if ((c.riprende_il || "").slice(0, 7) !== M || c.stato_pacchetto === "gratuito") return;
+      if (pagamenti.some((p) => p.client_id === c.id && (p.data_pagamento || "").slice(0, 7) === M && p.stato !== "spesa")) return;
+      const b = billingByClient[c.id];
+      const imp = b?.importo_ricorrente != null && Number(b.importo_ricorrente) > 0 ? Number(b.importo_ricorrente) : ultimoImporto(c.id, () => true);
+      metti({ chiave: `${c.id}-pausa`, cliente: c, titolo: `Riprende dopo la pausa${c.piano ? ` · ${c.piano.toLowerCase()}` : ""}`, data: c.riprende_il, importo: imp });
+    });
+    if (M === meseCorrente) { // i singoli pacchetti del gruppo non si sommano: si decide per il gruppo intero
+      gruppiRinnovo.forEach((g) => {
+        const membri = previstiGruppo.filter((v) => v.cliente.gruppo_id === g.id);
+        const tot = membri.length && membri.every((v) => v.importo != null) ? membri.reduce((x, v) => x + v.importo, 0) : null;
+        metti({ chiave: `gruppo-${g.id}`, gruppo: g, titolo: `${membri.length || "—"} person${membri.length === 1 ? "a" : "e"} · pacchetti in scadenza`, data: null, importo: tot });
+      });
+    } else gruppiRinnovo.forEach((g) => metti({ chiave: `gruppo-${g.id}`, gruppo: g, titolo: "Rinnovo del gruppo", data: null, importo: null }));
+    return out;
+  };
+  const decisione = (v, M) => decisioni[`${v.chiave}|${M}`] || null;
+  const importoEff = (v, M) => { const d = decisione(v, M); return d && d.importo != null ? Number(d.importo) : v.importo; };
+  const rinnoviSel = righeRinnovo(meseSel);
+  const sommaRinnovi = (M, tipo) => righeRinnovo(M).filter((v) => (decisione(v, M)?.decisione || "?") === tipo).reduce((x, v) => x + (importoEff(v, M) || 0), 0);
+  const salvaDecisione = async (v, M, campi) => {
+    const att = decisione(v, M) || {};
+    const rec = { chiave: v.chiave, mese: M, decisione: att.decisione || null, importo: att.importo ?? null, ...campi, updated_at: new Date().toISOString() };
+    setDecisioni((d) => ({ ...d, [`${v.chiave}|${M}`]: rec }));
+    await supabase.from("rinnovi_previsti").upsert(rec, { onConflict: "chiave,mese" });
+  };
+  const totalePrevisti = sommaRinnovi(meseCorrente, "si");
   const totaleDaSaldareConPrevisti = totaleDaSaldare + totalePrevisti;
 
   // Previsione entrate del mese: già incassato + da saldare registrato + rinnovi previsti (al netto delle spese del mese)
@@ -14504,51 +14605,60 @@ function GuadagniCoach({ clients, onSelect, onClientiCambiati }) {
         </Card>
       </div>
       <CostoSalaBulb pagamenti={pagamenti} />
-      {previsti.length > 0 && (
-        <Card className="p-4">
-          <div className="flex items-baseline justify-between mb-2">
-            <p className="text-xs uppercase tracking-wide text-slate-500 font-medium">Rinnovi previsti questo mese</p>
-            <span className="text-xs font-semibold text-slate-600">{totalePrevisti.toFixed(2)}€</span>
-          </div>
-          <div className="divide-y divide-slate-100">
-            {previsti.map((v) => (
-              <button key={v.chiave} onClick={() => onSelect(v.cliente.id)} className="w-full flex items-center justify-between py-2 text-left gap-2">
-                <div className="min-w-0">
-                  <p className="text-sm text-slate-700 font-medium truncate"><NomeCl c={v.cliente} /></p>
-                  <p className="text-xs text-slate-400">{v.titolo}{v.data ? ` · ${v.data.split("-").reverse().join("/")}` : ""}</p>
+      <Card className="p-4 space-y-3">
+        <div>
+          <p className="text-xs uppercase tracking-wide text-slate-500 font-medium">Prospetto rinnovi</p>
+          <p className="text-[11px] text-slate-400 mt-0.5">Decidi tu chi rinnova: nelle previsioni entrano solo quelli segnati "Sì".</p>
+        </div>
+        <div className="flex gap-1.5 overflow-x-auto">
+          {mesiRinnovi.map((m) => (
+            <button key={m.chiave} onClick={() => setMeseRinnovi(m.chiave)} className={`px-3 py-1 rounded-full text-xs capitalize whitespace-nowrap flex-shrink-0 ${meseSel === m.chiave ? "bg-slate-800 text-white" : "bg-slate-100 text-slate-600"}`}>{m.label}</button>
+          ))}
+        </div>
+        {rinnoviSel.length === 0 && <p className="text-sm text-slate-400">Nessun rinnovo in questo mese.</p>}
+        <div className="divide-y divide-slate-100">
+          {rinnoviSel.map((v) => {
+            const d = decisione(v, meseSel);
+            const dec = d?.decisione || null;
+            const imp = importoEff(v, meseSel);
+            return (
+              <div key={v.chiave} className="py-2.5 space-y-1.5">
+                <div className="flex items-start justify-between gap-2">
+                  <button onClick={() => v.cliente && onSelect(v.cliente.id)} className="min-w-0 text-left">
+                    <p className="text-sm text-slate-700 font-medium truncate">{v.gruppo ? <><Ic n="users"/> {v.gruppo.nome}</> : <NomeCl c={v.cliente} />}</p>
+                    <p className="text-xs text-slate-400">{v.titolo}{v.data ? ` · ${v.data.split("-").reverse().join("/")}` : ""}</p>
+                  </button>
+                  <label className="flex items-center gap-1 text-xs text-slate-500 flex-shrink-0">
+                    <input type="number" inputMode="decimal" defaultValue={imp ?? ""} key={`${v.chiave}-${meseSel}-${imp ?? ""}`} placeholder="€" onBlur={(e) => { const n = e.target.value === "" ? null : Number(e.target.value); if (n !== (d?.importo ?? null) && !(n === imp && d?.importo == null)) salvaDecisione(v, meseSel, { importo: n }); }} className="w-20 border border-slate-200 rounded-lg px-2 py-1 text-sm text-right" />€
+                  </label>
                 </div>
-                {v.importo != null ? <span className="text-sm font-medium text-slate-700 flex-shrink-0">{v.importo.toFixed(2)}€</span> : <span className="text-[11px] text-slate-600 flex-shrink-0">importo da definire</span>}
-              </button>
-            ))}
-          </div>
-          <p className="text-[11px] text-slate-400 mt-2">Calcolati in automatico da scadenze e pacchetti. Spariscono appena registri il pagamento.</p>
-        </Card>
-      )}
-      {previstiGruppo.length > 0 && (
-        <Card className="p-4">
-          <p className="text-xs uppercase tracking-wide text-slate-500 font-medium mb-1">Gruppo Bulb: rinnovo da confermare</p>
-          <p className="text-[11px] text-slate-400 mb-2">Non è sommato nelle previsioni: finché non sai se il gruppo prosegue, non lo conto. Se una persona rinnova da sola, comparirà tra i rinnovi previsti quando registri il pagamento.</p>
-          <div className="divide-y divide-slate-100">
-            {previstiGruppo.map((v) => (
-              <button key={v.chiave} onClick={() => onSelect(v.cliente.id)} className="w-full flex items-center justify-between py-2 text-left gap-2">
-                <div className="min-w-0"><p className="text-sm text-slate-700 font-medium truncate"><NomeCl c={v.cliente} /></p><p className="text-xs text-slate-400">{v.titolo}{v.data ? ` · ${v.data.split("-").reverse().join("/")}` : ""}</p></div>
-                <span className="text-sm text-slate-400 flex-shrink-0">{v.importo != null ? `${v.importo.toFixed(2)}€` : "—"}</span>
-              </button>
-            ))}
-          </div>
-        </Card>
-      )}
+                <div className="flex gap-1.5">
+                  {[["si", "Rinnova", "bg-sky-700 text-white"], ["no", "Non rinnova", "bg-slate-600 text-white"]].map(([k, l, on]) => (
+                    <button key={k} onClick={() => salvaDecisione(v, meseSel, { decisione: dec === k ? null : k })} className={`px-3 py-1 rounded-full text-xs ${dec === k ? on : "bg-slate-100 text-slate-600"}`}>{l}</button>
+                  ))}
+                  {!dec && <span className="text-[11px] text-slate-400 self-center ml-1">da decidere</span>}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        <div className="grid grid-cols-3 gap-2 pt-1 border-t border-slate-100 text-center">
+          <div><p className="text-[10px] text-slate-400">Rinnovano</p><p className="text-sm font-semibold text-sky-700">{sommaRinnovi(meseSel, "si").toFixed(2)}€</p></div>
+          <div><p className="text-[10px] text-slate-400">Da decidere</p><p className="text-sm font-semibold text-slate-600">{sommaRinnovi(meseSel, "?").toFixed(2)}€</p></div>
+          <div><p className="text-[10px] text-slate-400">Non rinnovano</p><p className="text-sm font-semibold text-slate-400">{sommaRinnovi(meseSel, "no").toFixed(2)}€</p></div>
+        </div>
+      </Card>
       <Card className="p-4">
         <p className="text-xs uppercase tracking-wide text-slate-500 font-medium mb-2">Previsione entrate di {oggi.toLocaleDateString("it-IT", { month: "long" })}</p>
         <div className="space-y-1.5 text-sm">
           <div className="flex justify-between"><span className="text-slate-500">Già incassato nel mese</span><span className="font-medium text-slate-700">{incassatoMese.toFixed(2)}€</span></div>
           <div className="flex justify-between"><span className="text-slate-500">Da saldare (già registrati)</span><span className="font-medium text-slate-700">{totaleDaSaldare.toFixed(2)}€</span></div>
-          <div className="flex justify-between"><span className="text-slate-500">Rinnovi previsti</span><span className="font-medium text-slate-700">{totalePrevisti.toFixed(2)}€</span></div>
+          <div className="flex justify-between"><span className="text-slate-500">Rinnovi confermati da te</span><span className="font-medium text-slate-700">{totalePrevisti.toFixed(2)}€</span></div>
           <div className="flex justify-between border-t border-slate-100 pt-1.5"><span className="text-slate-700 font-medium">Entrate previste</span><span className="font-semibold text-sky-600">{previsioneEntrate.toFixed(2)}€</span></div>
           <div className="flex justify-between"><span className="text-slate-500">Spese del mese</span><span className="font-medium text-slate-800">{speseMese.toFixed(2)}€</span></div>
           <div className="flex justify-between border-t border-slate-100 pt-1.5"><span className="text-slate-700 font-medium">Previsione netta</span><span className="font-semibold text-slate-800">{(previsioneEntrate + speseMese).toFixed(2)}€</span></div>
         </div>
-        {previsti.some((v) => v.importo == null) && <p className="text-[11px] text-slate-600 mt-2">Alcuni rinnovi non hanno un importo e non sono sommati.</p>}
+        {sommaRinnovi(meseCorrente, "?") > 0 && <p className="text-[11px] text-slate-500 mt-2">Altri {sommaRinnovi(meseCorrente, "?").toFixed(2)}€ di rinnovi sono ancora da decidere e non sono sommati.</p>}
       </Card>
 
       {senzaMetodo.length > 0 && (
@@ -14589,11 +14699,19 @@ function GuadagniCoach({ clients, onSelect, onClientiCambiati }) {
         <p className="text-[11px] text-slate-400 mt-2">Elettronici = Satispay, Hype, Sella e bonifico insieme. Tra parentesi il numero di pagamenti.</p>
       </Card>
 
-      <button
-        onClick={() => esportaProspettoGuadagniCsv({ oggi, guadagnoMese: guadagnoMeseSC, totaleNetto: totaleNettoSC, totaleIncassato: totaleIncassatoSC, totaleSpese, totaleDaSaldare: totaleDaSaldareSC + totalePrevisti, mesi: mesiSC, metodiOrdinati: metodiOrdinatiSC })}
-        className="w-full border border-slate-200 bg-white text-slate-600 text-xs font-medium rounded-lg py-2">
-        <Ic n="download"/> Scarica prospetto guadagni (CSV, senza contanti)
-      </button>
+      <div className="space-y-2">
+        <label className="flex items-center gap-2 text-xs text-slate-600">
+          <input type="checkbox" checked={conContanti} onChange={(e) => setConContanti(e.target.checked)} />
+          Includi i pagamenti in contanti nel file
+        </label>
+        <button
+          onClick={() => esportaProspettoGuadagniCsv(conContanti
+            ? { oggi, guadagnoMese, totaleNetto, totaleIncassato, totaleSpese, totaleDaSaldare: totaleDaSaldare + totalePrevisti, mesi, metodiOrdinati, conContanti: true }
+            : { oggi, guadagnoMese: guadagnoMeseSC, totaleNetto: totaleNettoSC, totaleIncassato: totaleIncassatoSC, totaleSpese, totaleDaSaldare: totaleDaSaldareSC + totalePrevisti, mesi: mesiSC, metodiOrdinati: metodiOrdinatiSC, conContanti: false })}
+          className="w-full border border-slate-200 bg-white text-slate-600 text-xs font-medium rounded-lg py-2">
+          <Ic n="download"/> Scarica prospetto guadagni (CSV, {conContanti ? "con contanti" : "senza contanti"})
+        </button>
+      </div>
 
       <NuovoPagamentoGuadagni clients={clients} onSalvato={carica} onClientiCambiati={onClientiCambiati} />
 
@@ -15082,7 +15200,7 @@ function CercaClienti({ clienti, onSelect }) {
           {recentiClienti.map((c) => (
             <button key={c.id} onMouseDown={(e) => e.preventDefault()} onClick={() => scegli(c)} className="w-full flex items-center justify-between px-4 py-2.5 text-left border-t border-slate-100">
               <span className="text-sm text-slate-800">{c.nome} {c.cognome}</span>
-              <span className="text-[11px] text-slate-400 capitalize">{c.tipo_servizio || ""}</span>
+              <span className="text-[11px] text-slate-400 capitalize">{c.archiviato ? "archiviata" : c.in_pausa ? "in pausa" : (c.tipo_servizio || "")}</span>
             </button>
           ))}
         </div>
@@ -15100,7 +15218,7 @@ function CercaClienti({ clienti, onSelect }) {
           {risultati.map((c) => (
             <button key={c.id} onMouseDown={(e) => e.preventDefault()} onClick={() => scegli(c)} className="w-full flex items-center justify-between px-4 py-2.5 text-left border-t border-slate-100 first:border-0">
               <span className="text-sm text-slate-800">{c.nome} {c.cognome}</span>
-              <span className="text-[11px] text-slate-400 capitalize">{c.tipo_servizio || ""}</span>
+              <span className="text-[11px] text-slate-400 capitalize">{c.archiviato ? "archiviata" : c.in_pausa ? "in pausa" : (c.tipo_servizio || "")}</span>
             </button>
           ))}
         </div>
@@ -17104,7 +17222,7 @@ function AdminList({ clients, onSelect, onChanged, vista, setVista, backupInCors
         <NuovoClienteForm onAnnulla={() => setMostraForm(false)} onCreato={() => { setMostraForm(false); onChanged(); }} />
       )}
 
-      <CercaClienti clienti={clientiAttivi} onSelect={onSelect} />
+      <CercaClienti clienti={clients} onSelect={onSelect} />
 
       {(() => {
         const voci = [
@@ -17150,7 +17268,7 @@ function AdminList({ clients, onSelect, onChanged, vista, setVista, backupInCors
       {vista === "calendario" && <CalendarioAgenda clients={clientiAttivi} onSelect={onSelect} />}
       {vista === "notifiche" && <CentroNotificheCoach clients={clientiAttivi} promemoriaDomani={promemoriaDomani} nuoveDaCompletare={nuoveDaCompletare} onSelect={onSelect} onChanged={onChanged} onAggiorna={caricaNonLetteCoach} />}
       {vista === "statistiche" && <StatisticheCoach clients={clientiPaganti} />}
-      {vista === "guadagni" && <GuadagniCoach clients={clientiPaganti} onSelect={onSelect} onClientiCambiati={onChanged} />}
+      {vista === "guadagni" && <GuadagniCoach clients={clientiPaganti} inPausa={clients.filter((c) => c.in_pausa && !c.archiviato)} onSelect={onSelect} onClientiCambiati={onChanged} />}
       {vista === "chat" && <ChatCoach clients={clientiAttivi} onChanged={caricaNonLetteCoach} />}
       {vista === "candidature" && <ListaAttesaCoach onChanged={() => { onChanged && onChanged(); caricaCandidatureNuove(); }} aperta />}
       {vista === "lista" && (
